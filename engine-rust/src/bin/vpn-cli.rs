@@ -3,7 +3,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use clap::Parser;
 use reqwest::{
     header::{HeaderMap, HeaderValue, AUTHORIZATION},
-    Certificate, Client, Url,
+    Certificate, Client, RequestBuilder, Response, StatusCode, Url,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -23,6 +23,8 @@ use tokio::{
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+#[path = "vpn_cli/oauth.rs"]
+mod oauth;
 #[path = "vpn_cli/wireguard.rs"]
 mod wireguard;
 
@@ -40,6 +42,10 @@ struct Args {
     subject: String,
     #[arg(long)]
     access_token_file: Option<PathBuf>,
+    #[arg(long, conflicts_with = "access_token_file")]
+    oidc_token_file: Option<PathBuf>,
+    #[arg(long, requires = "oidc_token_file")]
+    issuer_ca_cert: Option<PathBuf>,
     #[arg(long)]
     ca_cert: PathBuf,
     #[arg(long)]
@@ -54,6 +60,8 @@ struct Args {
     wireguard_dns: Option<Ipv4Addr>,
     #[arg(long)]
     wireguard_probe: Option<SocketAddrV4>,
+    #[arg(long)]
+    wireguard_keepalive_seconds: Option<u16>,
     #[arg(long, default_value_t = 24)]
     tun_prefix: u8,
     #[arg(long, default_value_t = 180)]
@@ -68,6 +76,8 @@ struct Args {
     state_dir: PathBuf,
     #[arg(long)]
     session_info: Option<PathBuf>,
+    #[arg(long)]
+    recover_session: bool,
     #[arg(long)]
     metrics_sock: Option<PathBuf>,
     #[arg(long, default_value_t = 250)]
@@ -125,6 +135,37 @@ struct SessionInfoFile<'a> {
     expires_at: &'a str,
     status: &'a str,
     key_epoch: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ManagedSession {
+    control_origin: String,
+    node_id: String,
+    subject: String,
+    #[serde(flatten)]
+    state: ManagedSessionState,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum ManagedSessionState {
+    Created {
+        session_id: String,
+        session_token: String,
+    },
+    Creating {
+        idempotency_key: String,
+        public_key: String,
+        ttl_seconds: u64,
+    },
+}
+
+impl Drop for ManagedSessionState {
+    fn drop(&mut self) {
+        if let Self::Created { session_token, .. } = self {
+            session_token.zeroize();
+        }
+    }
 }
 
 struct ClientKeys {
@@ -239,6 +280,14 @@ async fn main() {
 }
 
 async fn run() -> Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("login")) {
+        let options = oauth::LoginArgs::parse_from(std::env::args_os().skip(1));
+        let shutdown = shutdown_signal();
+        tokio::select! {
+            result = oauth::login(options) => return result,
+            result = shutdown => return result.context("wait for login cancellation"),
+        }
+    }
     let args = Args::parse();
     validate_args(&args)?;
 
@@ -252,22 +301,58 @@ async fn run() -> Result<()> {
                 profile.control,
             )
         });
-    let client = build_client_with_control(
-        &args.ca_cert,
-        pinned_control,
-        args.access_token_file.as_deref(),
-    )?;
+    let credentials = args
+        .oidc_token_file
+        .as_ref()
+        .map(|path| {
+            oauth::Store::open(
+                path.clone(),
+                &args.control_url,
+                args.issuer_ca_cert.as_deref(),
+            )
+        })
+        .transpose()?;
+    let client = SessionApi {
+        client: build_client_with_control(
+            &args.ca_cert,
+            pinned_control,
+            args.access_token_file.as_deref(),
+        )?,
+        credentials,
+    };
     let sessions_url = args
         .control_url
         .join("/v1/sessions")
         .context("invalid control URL")?;
+    let recovery_path = args.recover_session.then(|| {
+        args.state_dir
+            .join(format!("managed-session-{}.json", args.tun_name))
+    });
+    if let Some(path) = recovery_path.as_deref() {
+        recover_prior_session(&client, &args, path).await?;
+    }
     let session_idempotency_key = Uuid::new_v4().to_string();
+    let public_key = wireguard.as_ref().map(|client| client.keys.public.as_str());
+    if let Some(path) = recovery_path.as_deref() {
+        save_managed_session(
+            &args,
+            path,
+            ManagedSessionState::Creating {
+                idempotency_key: session_idempotency_key.clone(),
+                public_key: public_key
+                    .context("managed sessions require a WireGuard key")?
+                    .to_owned(),
+                ttl_seconds: args.ttl_seconds,
+            },
+        )?;
+    }
     let mut created = create_session(
         &client,
         sessions_url,
         &args,
         &session_idempotency_key,
-        wireguard.as_ref().map(|client| client.keys.public.as_str()),
+        public_key,
+        args.ttl_seconds,
     )
     .await?;
 
@@ -303,6 +388,16 @@ async fn run() -> Result<()> {
     };
 
     let run_result = async {
+        if let Some(path) = recovery_path.as_deref() {
+            save_managed_session(
+                &args,
+                path,
+                ManagedSessionState::Created {
+                    session_id: info.session_id.clone(),
+                    session_token: info.session_token.to_string(),
+                },
+            )?;
+        }
         if let Some(path) = &args.session_info {
             write_session_info(path, &info)?;
         }
@@ -394,7 +489,9 @@ fn validate_args(args: &Args) -> Result<()> {
         bail!("--control-url must use HTTPS");
     }
     if args.node_id.trim().is_empty()
-        || (args.subject.trim().is_empty() && args.access_token_file.is_none())
+        || (args.subject.trim().is_empty()
+            && args.access_token_file.is_none()
+            && args.oidc_token_file.is_none())
     {
         bail!("provide a node ID and either an access-token file or a lab subject");
     }
@@ -406,6 +503,17 @@ fn validate_args(args: &Args) -> Result<()> {
     }
     if !(100..=30_000).contains(&args.poll_interval_ms) {
         bail!("--poll-interval-ms must be between 100 and 30000");
+    }
+    if args.recover_session
+        && (args.netns.is_some() || (!args.wireguard_full && args.wireguard_route.is_none()))
+    {
+        bail!("managed session recovery requires WireGuard in the service network namespace");
+    }
+    if args.wireguard_keepalive_seconds.is_some()
+        && !args.wireguard_full
+        && args.wireguard_route.is_none()
+    {
+        bail!("--wireguard-keepalive-seconds requires WireGuard");
     }
     if args.wireguard_full
         && (args.netns.is_some()
@@ -514,22 +622,94 @@ fn read_access_token(path: &Path) -> Result<HeaderValue> {
     {
         bail!("access-token file must contain one nonempty bearer token");
     }
+    bearer_header(token)
+}
+
+fn bearer_header(token: &str) -> Result<HeaderValue> {
+    if token.is_empty()
+        || token.len() > 16 * 1024
+        || token.bytes().any(|byte| byte.is_ascii_whitespace())
+    {
+        bail!("invalid bearer token");
+    }
     let value = Zeroizing::new(format!("Bearer {token}"));
     let mut header = HeaderValue::from_str(&value).context("invalid bearer header")?;
     header.set_sensitive(true);
     Ok(header)
 }
 
+struct SessionApi {
+    client: Client,
+    credentials: Option<oauth::Store>,
+}
+
+impl SessionApi {
+    async fn send(&self, request: RequestBuilder) -> std::result::Result<Response, PollError> {
+        if let Some(credentials) = &self.credentials {
+            let repeated = request
+                .try_clone()
+                .context("copy session HTTP request")
+                .map_err(PollError::Permanent)?;
+            let bearer = credentials.bearer(None).await.map_err(PollError::from)?;
+            let response = request
+                .header(AUTHORIZATION, bearer.clone())
+                .send()
+                .await
+                .map_err(PollError::network)?;
+            if response.status() == StatusCode::UNAUTHORIZED {
+                let refreshed = credentials
+                    .bearer(Some(&bearer))
+                    .await
+                    .map_err(PollError::from)?;
+                return repeated
+                    .header(AUTHORIZATION, refreshed)
+                    .send()
+                    .await
+                    .map_err(PollError::network);
+            }
+            Ok(response)
+        } else {
+            request.send().await.map_err(PollError::network)
+        }
+    }
+}
+
+impl PollError {
+    fn network(error: reqwest::Error) -> Self {
+        if error.is_connect() || error.is_timeout() {
+            Self::Temporary(error.into())
+        } else {
+            Self::Permanent(error.into())
+        }
+    }
+
+    fn into_error(self) -> anyhow::Error {
+        match self {
+            Self::Temporary(error) | Self::Permanent(error) => error,
+        }
+    }
+}
+
+impl From<oauth::CredentialError> for PollError {
+    fn from(error: oauth::CredentialError) -> Self {
+        match error {
+            oauth::CredentialError::Temporary(error) => Self::Temporary(error),
+            oauth::CredentialError::Permanent(error) => Self::Permanent(error),
+        }
+    }
+}
+
 async fn create_session(
-    client: &Client,
+    client: &SessionApi,
     url: Url,
     args: &Args,
     idempotency_key: &str,
     wireguard_public_key: Option<&str>,
+    ttl_seconds: u64,
 ) -> Result<SessionView> {
     let mut payload = serde_json::json!({
         "nodeId": args.node_id,
-        "ttlSeconds": args.ttl_seconds
+        "ttlSeconds": ttl_seconds
     });
     if let Some(public_key) = wireguard_public_key {
         payload["transport"] = "wireguard".into();
@@ -537,13 +717,13 @@ async fn create_session(
     }
 
     for attempt in 0..3 {
-        let response = client
+        let request = client
+            .client
             .post(url.clone())
             .header("X-Subject", &args.subject)
             .header("Idempotency-Key", idempotency_key)
-            .json(&payload)
-            .send()
-            .await;
+            .json(&payload);
+        let response = client.send(request).await;
 
         match response {
             Ok(response) if response.status().is_server_error() && attempt < 2 => {
@@ -559,10 +739,10 @@ async fn create_session(
                     .context("decode control-plane session response")?;
                 return Ok(envelope.data);
             }
-            Err(error) if (error.is_connect() || error.is_timeout()) && attempt < 2 => {
+            Err(PollError::Temporary(_)) if attempt < 2 => {
                 sleep(Duration::from_millis(250 * (attempt + 1))).await;
             }
-            Err(error) => return Err(error).context("create control-plane session"),
+            Err(error) => return Err(error.into_error()).context("create control-plane session"),
         }
     }
 
@@ -585,7 +765,7 @@ fn write_session_info(path: &Path, info: &SessionInfo) -> Result<()> {
 // coverage: lab-only begin — supervises the privileged TUN engine and polls
 // session state in the isolated control-plane lab.
 async fn supervise(
-    client: &Client,
+    client: &SessionApi,
     args: &Args,
     info: &SessionInfo,
     wireguard: Option<&WireGuardClient>,
@@ -689,6 +869,7 @@ async fn supervise(
             }
             match view.status.as_str() {
                 "pending" => continue,
+                "revoking" | "revoked" if args.recover_session => break Ok(()),
                 "revoking" | "revoked" | "failed" => {
                     break Err(anyhow!("session {} is {}", info.session_id, view.status));
                 }
@@ -769,6 +950,7 @@ async fn supervise(
                         1400,
                         &wireguard.keys,
                         peer,
+                        args.wireguard_keepalive_seconds.unwrap_or(25),
                     )?;
                     println!(
                         "vpn-cli: session {} provisioned at epoch {} (WireGuard interface {})",
@@ -844,7 +1026,7 @@ async fn stop_tunnel(tunnel: ClientTunnel) -> Result<()> {
 // coverage: lab-only end
 
 async fn fetch_session(
-    client: &Client,
+    client: &SessionApi,
     url: &Url,
     subject: &str,
     token: &str,
@@ -852,19 +1034,12 @@ async fn fetch_session(
     let mut token_header =
         HeaderValue::from_str(token).map_err(|error| PollError::Permanent(error.into()))?;
     token_header.set_sensitive(true);
-    let response = client
+    let request = client
+        .client
         .get(url.clone())
         .header("X-Subject", subject)
-        .header("X-Session-Token", token_header)
-        .send()
-        .await
-        .map_err(|error| {
-            if error.is_connect() || error.is_timeout() {
-                PollError::Temporary(error.into())
-            } else {
-                PollError::Permanent(error.into())
-            }
-        })?;
+        .header("X-Session-Token", token_header);
+    let response = client.send(request).await?;
 
     let status = response.status();
     if status.is_server_error()
@@ -888,20 +1063,138 @@ async fn fetch_session(
         .map_err(|error| PollError::Temporary(error.into()))
 }
 
-async fn revoke_session(client: &Client, args: &Args, info: &SessionInfo) -> Result<String> {
+fn save_managed_session(args: &Args, path: &Path, state: ManagedSessionState) -> Result<()> {
+    let record = ManagedSession {
+        control_origin: args.control_url.origin().ascii_serialization(),
+        node_id: args.node_id.clone(),
+        subject: args.subject.clone(),
+        state,
+    };
+    replace_private_file(path, &Zeroizing::new(serde_json::to_vec(&record)?))
+}
+
+async fn recover_prior_session(client: &SessionApi, args: &Args, path: &Path) -> Result<()> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).context("open previous WireGuard session record"),
+    };
+    let metadata = file.metadata()?;
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o077 != 0
+    {
+        bail!("previous WireGuard session record is not private");
+    }
+    let mut bytes = Zeroizing::new(Vec::new());
+    file.take(32 * 1024 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > 32 * 1024 {
+        bail!("previous WireGuard session record exceeds the size limit");
+    }
+    let prior: ManagedSession = serde_json::from_slice(&bytes)?;
+    if prior.control_origin != args.control_url.origin().ascii_serialization()
+        || prior.node_id != args.node_id
+        || prior.subject != args.subject
+    {
+        bail!("previous WireGuard session belongs to a different control API, node or lab subject");
+    }
+    let (id, token) = match &prior.state {
+        ManagedSessionState::Created {
+            session_id,
+            session_token,
+        } => (
+            Uuid::parse_str(session_id)?.to_string(),
+            Zeroizing::new(session_token.clone()),
+        ),
+        ManagedSessionState::Creating {
+            idempotency_key,
+            public_key,
+            ttl_seconds,
+        } => {
+            // The process may have exited after the API committed but before
+            // the client saved its capability. Repeat the exact request to
+            // recover that capability, then use the normal revocation path.
+            let mut replay = create_session(
+                client,
+                args.control_url.join("/v1/sessions")?,
+                args,
+                idempotency_key,
+                Some(public_key),
+                *ttl_seconds,
+            )
+            .await
+            .context("resolve interrupted WireGuard session creation")?;
+            let id = Uuid::parse_str(&replay.session_id)?.to_string();
+            let token = Zeroizing::new(
+                replay
+                    .session_token
+                    .take()
+                    .context("session replay omitted the session token")?,
+            );
+            (id, token)
+        }
+    };
+    let url = args.control_url.join(&format!("/v1/sessions/{id}"))?;
+    let initial = fetch_session(client, &url, &args.subject, &token)
+        .await
+        .map_err(PollError::into_error)?;
+    if initial.session_id != id {
+        bail!("control plane returned a different previous session");
+    }
+    if !matches!(initial.status.as_str(), "revoked" | "failed") {
+        revoke_session_id(client, args, &id, &token).await?;
+        let until = Instant::now() + Duration::from_secs(30);
+        loop {
+            if Instant::now() >= until {
+                bail!("previous WireGuard lease still awaits revocation");
+            }
+            let view = fetch_session(client, &url, &args.subject, &token).await;
+            match view {
+                Ok(view)
+                    if view.session_id == id
+                        && matches!(view.status.as_str(), "revoked" | "failed") =>
+                {
+                    break
+                }
+                Err(PollError::Permanent(error)) => return Err(error),
+                _ => sleep(Duration::from_millis(500)).await,
+            }
+        }
+    }
+    fs::remove_file(path).context("remove confirmed previous session record")
+}
+
+async fn revoke_session(client: &SessionApi, args: &Args, info: &SessionInfo) -> Result<String> {
+    revoke_session_id(client, args, &info.session_id, &info.session_token).await
+}
+
+async fn revoke_session_id(
+    client: &SessionApi,
+    args: &Args,
+    id: &str,
+    token: &str,
+) -> Result<String> {
     let url = args
         .control_url
-        .join(&format!("/v1/sessions/{}", info.session_id))
+        .join(&format!("/v1/sessions/{id}"))
         .context("invalid session URL")?;
-    let mut token_header = HeaderValue::from_str(info.session_token.as_str())
-        .context("session token cannot be used as an HTTP header")?;
+    let mut token_header =
+        HeaderValue::from_str(token).context("session token cannot be used as an HTTP header")?;
     token_header.set_sensitive(true);
-    let response = client
+    let request = client
+        .client
         .delete(url)
-        .header("X-Subject", &info.subject)
-        .header("X-Session-Token", token_header)
-        .send()
+        .header("X-Subject", &args.subject)
+        .header("X-Session-Token", token_header);
+    let response = client
+        .send(request)
         .await
+        .map_err(PollError::into_error)
         .context("request control-plane session revocation")?
         .error_for_status()
         .context("control plane rejected session revocation")?;
@@ -909,7 +1202,7 @@ async fn revoke_session(client: &Client, args: &Args, info: &SessionInfo) -> Res
         .json::<ApiResponse<SessionView>>()
         .await
         .context("decode control-plane session revocation response")?;
-    if envelope.data.session_id != info.session_id {
+    if envelope.data.session_id != id {
         bail!("control plane revoked a different session");
     }
     if !matches!(envelope.data.status.as_str(), "revoking" | "revoked") {
@@ -1212,6 +1505,19 @@ fn write_private_new_file(path: &Path, contents: &[u8]) -> Result<()> {
         };
     }
     Ok(())
+}
+
+fn replace_private_file(path: &Path, contents: &[u8]) -> Result<()> {
+    let parent = path.parent().context("missing private file parent")?;
+    let temporary = parent.join(format!(".pending-{}", Uuid::new_v4()));
+    write_private_new_file(&temporary, contents)?;
+    if let Err(error) = fs::rename(&temporary, path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error).context("replace private state file");
+    }
+    fs::File::open(parent)?
+        .sync_all()
+        .context("persist private state update")
 }
 
 fn remove_file_if_exists(path: &Path) -> Result<()> {
@@ -1533,8 +1839,12 @@ mod tests {
         };
 
         let client_calls = async {
+            let client = SessionApi {
+                client,
+                credentials: None,
+            };
             let url = args.control_url.join("/v1/sessions").unwrap();
-            let created = create_session(&client, url, &args, "same-key", None)
+            let created = create_session(&client, url, &args, "same-key", None, args.ttl_seconds)
                 .await
                 .unwrap();
             let wireguard = create_session(
@@ -1543,6 +1853,7 @@ mod tests {
                 &args,
                 "wireguard-key",
                 Some("public-fixture"),
+                args.ttl_seconds,
             )
             .await
             .unwrap();
@@ -1576,6 +1887,93 @@ mod tests {
         .expect("complete API test exchanges");
     }
 
+    #[tokio::test]
+    async fn managed_recovery_replays_the_interrupted_request_then_waits_for_release() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let mut args = test_args();
+        args.control_url = format!("http://{}", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        args.state_dir = std::env::temp_dir().join(format!("hikablue-recovery-{}", Uuid::new_v4()));
+        create_private_directory(&args.state_dir).unwrap();
+        let record = args.state_dir.join("managed-session-tun0.json");
+        save_managed_session(
+            &args,
+            &record,
+            ManagedSessionState::Creating {
+                idempotency_key: "interrupted-request".to_owned(),
+                public_key: "original-public-key".to_owned(),
+                ttl_seconds: 3600,
+            },
+        )
+        .unwrap();
+        let info = sample_info();
+        let session_path = format!("/v1/sessions/{}", info.session_id);
+        let client = SessionApi {
+            client: Client::builder().no_proxy().build().unwrap(),
+            credentials: None,
+        };
+
+        let api = async {
+            let (stream, headers, body) = accept_request(&listener, "POST", "/v1/sessions").await;
+            assert!(headers.contains("idempotency-key: interrupted-request\r\n"));
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                serde_json::json!({
+                    "nodeId": "edge-1", "ttlSeconds": 3600, "transport": "wireguard", "peerPublicKey": "original-public-key",
+                })
+            );
+            send_response(stream, "202 Accepted", &serde_json::json!({"data": {
+                "sessionId": info.session_id, "status": "active", "sessionToken": info.session_token.as_str(),
+            }}).to_string()).await;
+            for (method, state) in [
+                ("GET", "active"),
+                ("DELETE", "revoking"),
+                ("GET", "revoking"),
+                ("GET", "revoked"),
+                ("GET", "revoked"),
+            ] {
+                let (stream, headers, _) = accept_request(&listener, method, &session_path).await;
+                assert!(headers.contains("x-session-token: test-session-token\r\n"));
+                assert!(record.exists());
+                send_response(
+                    stream,
+                    "200 OK",
+                    &serde_json::json!({"data": {
+                        "sessionId": info.session_id, "status": state,
+                    }})
+                    .to_string(),
+                )
+                .await;
+            }
+        };
+        let recover = async {
+            recover_prior_session(&client, &args, &record)
+                .await
+                .unwrap();
+            assert!(!record.exists());
+            save_managed_session(
+                &args,
+                &record,
+                ManagedSessionState::Created {
+                    session_id: info.session_id.clone(),
+                    session_token: info.session_token.to_string(),
+                },
+            )
+            .unwrap();
+            recover_prior_session(&client, &args, &record)
+                .await
+                .unwrap();
+            assert!(!record.exists());
+        };
+        timeout(Duration::from_secs(10), async {
+            tokio::join!(api, recover)
+        })
+        .await
+        .unwrap();
+        fs::remove_dir_all(&args.state_dir).unwrap();
+    }
+
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn supervisor_keeps_engine_on_stale_epoch_and_stops_on_sigterm() {
@@ -1592,7 +1990,10 @@ mod tests {
             args.control_url = std::env::var(TEST_CONTROL_URL).unwrap().parse().unwrap();
             args.poll_interval_ms = 10;
             supervise(
-                &Client::builder().no_proxy().build().unwrap(),
+                &SessionApi {
+                    client: Client::builder().no_proxy().build().unwrap(),
+                    credentials: None,
+                },
                 &args,
                 &info,
                 None,
@@ -1777,6 +2178,8 @@ mod tests {
             node_id: "edge-1".to_owned(),
             subject: "alice".to_owned(),
             access_token_file: None,
+            oidc_token_file: None,
+            issuer_ca_cert: None,
             ca_cert: PathBuf::from("ca.crt"),
             remote: "192.168.50.1:51820".parse().expect("valid endpoint"),
             peer: Some(Ipv4Addr::new(10, 80, 1, 1)),
@@ -1784,6 +2187,7 @@ mod tests {
             wireguard_full: false,
             wireguard_dns: None,
             wireguard_probe: None,
+            wireguard_keepalive_seconds: None,
             tun_prefix: 24,
             ttl_seconds: 180,
             tun_name: "tun0".to_owned(),
@@ -1791,6 +2195,7 @@ mod tests {
             engine: None,
             state_dir: PathBuf::from("/tmp/vpn-cli-test"),
             session_info: None,
+            recover_session: false,
             metrics_sock: None,
             poll_interval_ms: 250,
         }

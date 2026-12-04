@@ -281,6 +281,7 @@ pub(super) struct Link {
     ownership: Arc<Ownership>,
     record: Record,
     peer_key: Option<String>,
+    keepalive_seconds: u16,
     installed: bool,
 }
 
@@ -297,6 +298,7 @@ impl Link {
         mtu: u16,
         pair: &KeyPair,
         peer: &Peer,
+        keepalive_seconds: u16,
     ) -> Result<Self> {
         let name = ownership.name.as_str();
         let alias = format!("hikablue-wireguard-client:{}", Uuid::new_v4());
@@ -314,6 +316,7 @@ impl Link {
                 full: full_profile,
             },
             peer_key: None,
+            keepalive_seconds,
             installed: false,
         };
         let staging = staging_name(&link.record.alias)?;
@@ -389,6 +392,8 @@ impl Link {
             &peer.endpoint.to_string(),
             "allowed-ips",
             allowed_ips,
+            "persistent-keepalive",
+            &self.keepalive_seconds.to_string(),
         ]);
         run(&mut command, Some(&pair.private))?;
         self.peer_key = Some(peer.public_key.clone());
