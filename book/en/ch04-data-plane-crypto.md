@@ -478,8 +478,16 @@ probe timing; the stable result is the PASS line. Compilation, forwarding
 and HTTP connectivity are reported separately in
 `tests/lab/session-e2e.md`.
 
+[PR #27](https://github.com/RondineleG/HiKablue/pull/27) repeated these
+session scenarios in an isolated Debian 13 container. The two clients
+reached the service, client B stayed connected through A's revocation,
+and the restarted agent enforced the local expiry. The recovery scenarios
+in [Chapter 5](ch05-deployment-recovery.md) exercise `vpn-cli` supervision
+for one client. Running both clients under `vpn-cli` remains an open check.
+
 ## Revisions
 
+- `r6` — Record the Debian 13 repeat and the scope of the client supervision evidence.
 - `r1` — 64-bit epoch, zeroizing keys, concurrent nonce ceiling and RFC vector.
 - `r5` — Review hardening (PR #21): client lab keys now arrive through
   `--tx-key-file`/`--rx-key-file` (`0600` files; inline forms warn and

@@ -573,16 +573,14 @@ para verificar a persistência do prazo se a resposta do engine se perder,
 a reutilização do ID de um peer, a validação de snapshots e a inicialização
 com estado de expiração corrompido. Esses testes usam sockets Unix locais.
 
-Nota de contrato: a tabela da especificação ainda nomeia os métodos
-Go↔Rust `AddPeer`/`RemovePeer`/`SyncPeers` em `/run/vpn/engine.sock`. O
-Marco 4 preserva a fronteira já entregue — um socket de controle separado
-com `StagePeer`, `Activate`, `Retire`, `RevokePeer` e `GetSessions` —
-porque renomeá-la não era necessário para o comportamento de aceite. O
-reprovisionamento da mesma sessão após reinício do backend não é
-reivindicado: snapshots levam referências de chave, não chaves cruas,
-então um backend novo não consegue reconstruir épocas antigas. O Marco 5
-invalida as sessões anteriores ao reinício depois da reconciliação
-confirmada de estado vazio e exige uma nova sessão de API com chaves novas.
+O Go chama `StagePeer`, `Activate`, `Retire`, `RevokePeer` e
+`GetSessions` no socket de controle do Rust. `GetMetrics` usa um socket
+separado. Após o reinício do backend, os snapshots só carregam referências,
+então o novo backend não consegue recuperar as chaves anteriores.
+O exercício de implantação original criava uma nova sessão na API. A
+recuperação atual do [capítulo 5](ch05-deployment-recovery.md) provisiona
+chaves novas após o ACK de estado vazio e preserva a mesma sessão vigente
+e a reserva do IP.
 
 ### Resultado observado do plano de controle
 
@@ -627,3 +625,4 @@ a sessão ficou `revoked` e o lease chegou a zero. A não foi reativada.
 - `r6` — semântica do reinício do backend refinada no Marco 5: sessões antigas ficam fora do primeiro snapshot do backend novo, viram `failed` só após aplicação confirmada e exigem nova sessão de API.
 - `r7` — recuperação do reset serializada com provisionamento: registro atômico, resets pendentes preservados entre reconexões antes do ACK e nós inelegíveis até o ACK confirmador.
 - `r8` — publicação de stream endurecida: streams substitutos ficam ocultos enquanto o registro não confirma e são publicados somente depois do commit da transação.
+- `r9` — Atualiza o contrato de sockets e o resumo do reinício com a recuperação da mesma sessão.

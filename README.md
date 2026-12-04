@@ -51,12 +51,17 @@ Keep this table current: every milestone change set updates the status and links
 | 2 | Raw TUN ↔ UDP tunnel | **Delivered** in [PR #4](https://github.com/RondineleG/HiKablue/pull/4) — ping verified both ways on Debian 12/13 (delivered out of order, ahead of milestone 1) |
 | 3 | Control plane — PostgreSQL, IPAM, session states, outbox and mTLS `NodeChannel` | **Components delivered** in [PR #11](https://github.com/RondineleG/HiKablue/pull/11), [PR #12](https://github.com/RondineleG/HiKablue/pull/12) and [PR #13](https://github.com/RondineleG/HiKablue/pull/13). M4 integrated them with the running Go agent and Rust engine. |
 | 4 | End-to-end session — encrypted Rust backend, peer lifecycle, local expiration and reconciliation | **Validated in the lab** — [PR #14](https://github.com/RondineleG/HiKablue/pull/14) added the protected dataplane and [PR #21](https://github.com/RondineleG/HiKablue/pull/21) integrated it. The [session lab](tests/lab/session-e2e.md) verifies two-client HTTP, loss of gRPC, expiry and lease release after confirmation. |
-| 5 | Debian deployment, restart recovery, backups and route rollback | **Recovery validated in the lab** — [PR #26](https://github.com/RondineleG/HiKablue/pull/26) completes recovery of the same session after backend restart and database restore. The [Debian runbook](deploy/debian/README.md) covers versioned releases, encrypted systemd credentials and rollback. The upgrade and rollback test uses a temporary installation root. |
+| 5 | Debian deployment, restart recovery, backups and route rollback | **Recovery validated in the lab** — [PR #26](https://github.com/RondineleG/HiKablue/pull/26) delivered same-session recovery. [PR #27](https://github.com/RondineleG/HiKablue/pull/27) verified recovery after engine restart and database restore and tested release rollback in a temporary root. |
 | 6 | WireGuard — agent backend + client configuration, split tunneling | Pending |
 
 The M2 point-to-point test verifies virtual-IP ping. The M4/M5 lab adds IPv4
 forwarding and an isolated HTTP service through the exit node. General NAT,
 MSS clamping, DNS, IPv6 and full-tunnel routing are future work.
+
+The next deployment check is an upgrade and rollback on an isolated Debian
+VM with systemd running the packaged services. The architecture specification
+maps the evidence for milestones 1–5 and lists the acceptance gaps and the
+scope of milestone 6. [Debian runbook](deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd) · [Remaining work](vpn-debian-specification.md#remaining-work)
 
 ## Validate locally
 
@@ -92,13 +97,13 @@ workflow does not validate privileged forwarding or application connectivity.
 
 The living ebook ships in **English, Spanish, and Brazilian Portuguese**, updated in the same change set as each milestone. Chapters map requirements to code and tests, explain the decisions and tradeoffs, and end with a reproducible lab exercise. Revision notes preserve the history when later chapters replace earlier approaches.
 
-| Chapter | en | es | pt-BR |
-|---|---|---|---|
-| 1 — Raw TUN ↔ UDP | [read](book/en/ch01-raw-tun-udp.md) | [leer](book/es/ch01-raw-tun-udp.md) | [ler](book/pt-BR/ch01-raw-tun-udp.md) |
-| 2 — Telemetry loop | [read](book/en/ch02-telemetry-loop.md) | [leer](book/es/ch02-telemetry-loop.md) | [ler](book/pt-BR/ch02-telemetry-loop.md) |
-| 3 — Control plane | [read](book/en/ch03-control-plane.md) | [leer](book/es/ch03-control-plane.md) | [ler](book/pt-BR/ch03-control-plane.md) |
-| 4 — Data-plane crypto | [read](book/en/ch04-data-plane-crypto.md) | [leer](book/es/ch04-data-plane-crypto.md) | [ler](book/pt-BR/ch04-data-plane-crypto.md) |
-| 5 — Deployment and recovery | [read](book/en/ch05-deployment-recovery.md) | [leer](book/es/ch05-deployment-recovery.md) | [ler](book/pt-BR/ch05-deployment-recovery.md) |
+| Chapter | Milestone | en | es | pt-BR |
+|---|---|---|---|---|
+| 1 — Raw TUN ↔ UDP | 2 | [read](book/en/ch01-raw-tun-udp.md) | [leer](book/es/ch01-raw-tun-udp.md) | [ler](book/pt-BR/ch01-raw-tun-udp.md) |
+| 2 — Telemetry loop | 1 | [read](book/en/ch02-telemetry-loop.md) | [leer](book/es/ch02-telemetry-loop.md) | [ler](book/pt-BR/ch02-telemetry-loop.md) |
+| 3 — Control plane | 3 | [read](book/en/ch03-control-plane.md) | [leer](book/es/ch03-control-plane.md) | [ler](book/pt-BR/ch03-control-plane.md) |
+| 4 — Data-plane crypto | 4 | [read](book/en/ch04-data-plane-crypto.md) | [leer](book/es/ch04-data-plane-crypto.md) | [ler](book/pt-BR/ch04-data-plane-crypto.md) |
+| 5 — Deployment and recovery | 5 | [read](book/en/ch05-deployment-recovery.md) | [leer](book/es/ch05-deployment-recovery.md) | [ler](book/pt-BR/ch05-deployment-recovery.md) |
 
 ## Project documents
 

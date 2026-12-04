@@ -472,8 +472,16 @@ pasando tráfico. Los conteos varían; la línea PASS es el
 resultado estable. Compilación, reenvío y conectividad HTTP se separan en
 `tests/lab/session-e2e.md`.
 
+El [PR #27](https://github.com/RondineleG/HiKablue/pull/27) repitió estos
+escenarios en un contenedor Debian 13 aislado. Los dos clientes accedieron
+al servicio, B siguió conectado durante la revocación de A y el agente
+reiniciado aplicó el vencimiento local. Los escenarios de recuperación del
+[capítulo 5](ch05-deployment-recovery.md) prueban la supervisión con
+`vpn-cli` para un cliente. Falta comprobar ambos clientes con `vpn-cli`.
+
 ## Revisiones
 
+- `r6` — Registra la repetición en Debian 13 y el alcance de la prueba de supervisión del cliente.
 - `r1` — Época de 64 bits, borrado de claves, límite de nonces y vector RFC.
 - `r4` — Tabla multipar, endpoints por par, claves exactas y escenarios extremo a extremo.
 - `r5` — Endurecimiento de revisión (PR #21): las claves de los clientes

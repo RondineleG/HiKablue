@@ -110,7 +110,8 @@ sin privilegios — e imprime `telemetry-demo: PASS` solo después de observar:
 2. `GET /v1/nodes` lista el nodo con esas métricas;
 3. tras `SIGTERM`, el fetch del agente falla y el siguiente heartbeat que
    el script reenvía reporta `engineHealthy: false`;
-4. tras el reinicio, `GetMetrics` vuelve a responder.
+4. tras el reinicio, `GetMetrics` vuelve a responder y el siguiente
+   heartbeat hace que `GET /v1/nodes` muestre `engineHealthy: true`.
 
 ## Leyendo el código
 
@@ -228,6 +229,8 @@ pub(crate) async fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
   tests ejercitan rutas y JSON exactamente como un cliente los ve.
 
 ## Notas de revisión
+
+- `r15` — Documenta la comprobación de que la API refleja la recuperación tras el reinicio del motor.
 
 - `r14` — Actualiza el fragmento del plazo de lectura de métricas según el código.
 - `r13` — Limitaciones documentadas cerradas: los heartbeats exigen el
