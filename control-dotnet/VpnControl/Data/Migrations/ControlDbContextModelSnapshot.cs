@@ -75,6 +75,14 @@ namespace VpnControl.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("registered_at");
 
+                    b.Property<string>("WireGuardEndpoint")
+                        .HasColumnType("text")
+                        .HasColumnName("wireguard_endpoint");
+
+                    b.Property<string>("WireGuardPublicKey")
+                        .HasColumnType("text")
+                        .HasColumnName("wireguard_public_key");
+
                     b.HasKey("NodeId");
 
                     b.ToTable("nodes", (string)null);
@@ -231,6 +239,13 @@ namespace VpnControl.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("status");
+
+                    b.Property<string>("Transport")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("lab")
+                        .HasColumnName("transport");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")

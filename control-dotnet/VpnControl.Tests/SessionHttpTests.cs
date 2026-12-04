@@ -1,13 +1,19 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
+using Grpc.Core;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
 using Testcontainers.PostgreSql;
+using VpnControl.Data;
 using VpnControl.Models;
+using VpnControl.Proto;
 using VpnControl.Services;
+using VpnControl.Workers;
 using Xunit;
 
 namespace VpnControl.Tests;
@@ -75,6 +81,67 @@ public sealed class SessionHttpTests : IAsyncLifetime
             request.Content = JsonContent.Create(body);
         }
         return request;
+    }
+
+    private sealed class SnapshotWriter : IServerStreamWriter<ControlCommand>
+    {
+        public WriteOptions? WriteOptions { get; set; }
+        public Task WriteAsync(ControlCommand message) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task SnapshotOverrideRequiresAdminAndBindsThePersistedAuthorization()
+    {
+        const string nodeId = "edge-override";
+        const string backend = "instance-1";
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ControlDbContext>();
+        db.Nodes.Add(new NodeRow { NodeId = nodeId, BackendInstanceId = backend, DesiredRevision = 2 });
+        var digest = SHA256.HashData([]);
+        var row = new OutboxRow
+        {
+            CommandId = Guid.NewGuid(), NodeId = nodeId, BackendInstanceId = backend,
+            CommandType = "SyncState", Revision = 2, NextRetryAt = DateTimeOffset.UtcNow.AddMinutes(3),
+            Payload = JsonSerializer.Serialize(new
+            {
+                revision = 2, declared_peer_count = 0, serialized_length = 0,
+                sha256_digest = digest, peer_list = ""
+            })
+        };
+        db.Outbox.Add(row);
+        await db.SaveChangesAsync();
+        using var closed = new CancellationTokenSource();
+        var streams = _factory.Services.GetRequiredService<NodeStreamRegistry>();
+        var stream = streams.Attach(nodeId, backend, new SnapshotWriter(), closed);
+        var path = $"/v1/nodes/{nodeId}/snapshots/{row.CommandId}";
+        var authorization = new
+        {
+            backendInstanceId = backend, revision = 2L, sha256 = Convert.ToHexString(digest),
+            reason = "remove drift after verifying the desired peer list"
+        };
+
+        using var unauthenticated = await _client.SendAsync(Req(HttpMethod.Post, path + "/authorize", body: authorization));
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+        using var inspect = await _client.SendAsync(Req(HttpMethod.Get, path, admin: true));
+        Assert.Equal(HttpStatusCode.OK, inspect.StatusCode);
+        using var identity = JsonDocument.Parse(await inspect.Content.ReadAsStringAsync());
+        Assert.Equal(authorization.sha256, identity.RootElement.GetProperty("sha256").GetString());
+        using var mismatch = await _client.SendAsync(Req(HttpMethod.Post, path + "/authorize", admin: true,
+            body: authorization with { revision = 1 }));
+        Assert.Equal(HttpStatusCode.Conflict, mismatch.StatusCode);
+
+        using var accepted = await _client.SendAsync(Req(HttpMethod.Post, path + "/authorize", admin: true, body: authorization));
+        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        await db.Entry(row).ReloadAsync();
+        using var payload = JsonDocument.Parse(row.Payload);
+        var audit = payload.RootElement.GetProperty("force_authorization");
+        Assert.Equal("lab-admin", audit.GetProperty("AuthorizedBy").GetString());
+        Assert.Equal(authorization.reason, audit.GetProperty("Reason").GetString());
+        Assert.True(OutboxDispatcherWorker.BuildCommand(row, stream, DateTimeOffset.UtcNow)!.SyncState.Force);
+        Assert.False(OutboxDispatcherWorker.BuildCommand(row, stream with { BackendInstanceId = "instance-2" },
+            DateTimeOffset.UtcNow)!.SyncState.Force);
+        using var duplicate = await _client.SendAsync(Req(HttpMethod.Post, path + "/authorize", admin: true, body: authorization));
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
     }
 
     [Fact]

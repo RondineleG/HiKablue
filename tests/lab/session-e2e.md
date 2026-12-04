@@ -40,6 +40,15 @@ direction. This protected-file bootstrap remains for the milestone-4 modes;
 milestone 5 uses the lab-only `vpn-cli` manager described below. Neither path
 is approved for real or production traffic.
 
+Use `--two-cli` to provision both lab clients through separate `vpn-cli`
+managers and revoke one while the other maintains HTTP access. Use
+`--wireguard` for the same lifecycle with two kernel WireGuard interfaces.
+The WireGuard agent creates a dedicated interface in the exit namespace.
+Each client routes only `10.80.1.100/32` through its interface and keeps
+the UDP endpoint on its original route. The test checks two handshakes,
+bidirectional counters, no default route, no lab key material in PostgreSQL,
+and peer removal before lease release.
+
 The `--engine-restart` scenario runs client A's `vpn-cli` manager outside its
 network namespace so it can reach the loopback-bound control API. The manager
 passes `--netns` to run the child `vpn-engine` inside client A's namespace.
@@ -101,6 +110,8 @@ Run on a Linux host with:
   `xxd`, `iproute2`, and PostgreSQL server binaries;
 - passwordless `sudo` for network namespaces and TUN creation;
 - `/dev/net/tun`.
+- For `--wireguard`, install `wireguard-tools` and use a Linux kernel with
+  WireGuard enabled.
 
 Ports and namespace/interface names are allocated per run; nothing needs to
 be reserved in advance. The script starts a temporary PostgreSQL cluster
@@ -112,6 +123,11 @@ token, heartbeat token, `VpnControl__SessionTokenSecret`, and database
 password are random per run and never enter logs.
 
 ## Commands
+
+```bash
+tests/lab/session-e2e.sh --two-cli
+tests/lab/session-e2e.sh --wireguard
+```
 
 From the repository root:
 

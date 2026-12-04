@@ -562,7 +562,7 @@ isolado é `tests/lab/session-e2e.sh --database-restore`.
 |---|---|---|
 | instalação Debian repetível | `deploy/debian/build-release.sh`, `install.sh` | `tests/deploy/install-rollback.test.sh` |
 | upgrade e rollback de binários e units | `deploy/debian/rollback.sh` | mesmo teste offline |
-| ownership de serviços | `deploy/debian/systemd/`, `service-scripts/` | inicialização e sockets verificados historicamente no Debian 12; upgrade e rollback atuais sob systemd pendentes |
+| ownership de serviços | `deploy/debian/systemd/`, `service-scripts/` | instalação, upgrade e rollback no Debian 13 em QEMU com os serviços systemd ativos |
 | rekey da mesma sessão após reinício do backend | `control-dotnet/VpnControl/Services/NodeChannelService.cs`, `control-dotnet/VpnControl/Services/SessionProvisioning.cs`, `engine-rust/src/bin/vpn-cli.rs` | `BackendRestartRekeysSessionsAfterConfirmedEmptyStateAndKeepsTheirLeases` (teste de integração no Debian passou com Docker) |
 | revogação durante reset pendente | `NodeChannelService.cs`, `SessionService.cs` | `RevocationDuringBackendResetIsFinalizedByEmptyStateAck` (teste no Debian passou com Docker) |
 | expiração durante reset pendente | `LeaseReaperWorker.cs`, `NodeChannelService.cs` | `ReaperDefersExpiredRevokeUntilPendingResetAck` (teste no Debian passou com Docker) |
@@ -683,9 +683,9 @@ repositório.
 
 - O [PR #27](https://github.com/RondineleG/HiKablue/pull/27) verificou a
   recuperação da mesma sessão após reiniciar o engine e restaurar o banco
-  no laboratório Debian 13 isolado. O próximo teste de implantação é
-  atualizar e reverter os pacotes atuais com os serviços gerenciados
-  pelo systemd.
+  no laboratório Debian 13 isolado. O upgrade e o rollback dos pacotes
+  com os serviços gerenciados pelo systemd também passaram em uma VM
+  Debian 13 separada no QEMU.
   [Procedimento em VM](../../deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd)
 - `vpn-cli` e UDP bruto continuam sendo ferramentas de laboratório; não há
   suporte a autenticação de cliente ou tráfego de produção.

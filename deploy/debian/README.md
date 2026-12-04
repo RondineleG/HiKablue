@@ -269,6 +269,19 @@ packaged service lifecycle. Prepare two versioned releases with compatible
 database schemas, an isolated test network and database, and the test
 credentials described above. Use only synthetic traffic.
 
+The automated check provisions test-only credentials and a temporary
+database and client network inside a fresh VM. Run it with PostgreSQL,
+the .NET runtime, `/dev/net/tun`, and the common lab tools available.
+
+```bash
+sudo bash tests/deploy/systemd-upgrade.test.sh /path/to/release-v1 /path/to/release-v2
+```
+
+In an isolated Debian 13 QEMU VM, install `f438f0095a4d`, upgrade to
+`5a3a7a7e5447`, and rollback to `f438f0095a4d` all passed. Each phase
+verified database readiness, mTLS registration, socket ownership, HTTP
+through the tunnel, confirmed revocation, and transient route cleanup.
+
 1. Install the first release, stage its credentials, and start the services
    as described above. Record the release version, confirm each required
    unit is active, and verify database readiness, agent registration, and

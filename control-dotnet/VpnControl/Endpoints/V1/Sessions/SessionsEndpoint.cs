@@ -18,9 +18,7 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
 {
     private const int V1 = 1;
     private const string SubjectHeader = "X-Subject";
-    private const string AdminHeader = "X-Admin-Token";
     private const string SessionTokenHeader = "X-Session-Token";
-    private const string AdminConfigKey = "VpnControl:AdminToken";
     private const string IdempotencyHeader = "Idempotency-Key";
     private static readonly string Route = GetVersionedRoute(V1, "sessions");
     private static readonly string RouteById = GetVersionedRoute(V1, "sessions/{id:guid}");
@@ -81,7 +79,7 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
         http.Response.Headers.CacheControl = "no-store";
         var subject = http.Request.Headers[SubjectHeader].ToString();
         var sessionToken = http.Request.Headers[SessionTokenHeader].ToString();
-        var admin = IsAdmin(http, configuration);
+        var admin = AdminAuth.IsAuthorized(http.Request, configuration);
         if (!admin && (string.IsNullOrWhiteSpace(subject) || string.IsNullOrWhiteSpace(sessionToken)))
         {
             return Task.FromResult(Unauthorized());
@@ -100,7 +98,7 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
         http.Response.Headers.CacheControl = "no-store";
         var subject = http.Request.Headers[SubjectHeader].ToString();
         var sessionToken = http.Request.Headers[SessionTokenHeader].ToString();
-        var admin = IsAdmin(http, configuration);
+        var admin = AdminAuth.IsAuthorized(http.Request, configuration);
         if (!admin && (string.IsNullOrWhiteSpace(subject) || string.IsNullOrWhiteSpace(sessionToken)))
         {
             return Unauthorized();
@@ -110,13 +108,6 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
                 value: CreateApiResponse(result, StatusCodes.Status202Accepted, includeData: true)),
             "Session revocation failed",
             loggerFactory.CreateLogger<SessionsEndpoint>(), http.RequestAborted);
-    }
-
-    private static bool IsAdmin(HttpContext http, IConfiguration configuration)
-    {
-        var expected = configuration[AdminConfigKey];
-        return expected is not null &&
-               HeartbeatAuth.Matches(http.Request.Headers[AdminHeader].ToString(), expected);
     }
 
     private static IResult Unauthorized() => Results.Json(new ApiResponse<object>

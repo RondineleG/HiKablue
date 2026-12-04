@@ -111,7 +111,8 @@ sem privilégio — e imprime `telemetry-demo: PASS` só depois de observar:
    script reenvia reporta
    `engineHealthy: false`;
 4. após reiniciar, `GetMetrics` volta a responder e o próximo heartbeat
-   faz `GET /v1/nodes` indicar `engineHealthy: true`.
+   faz `GET /v1/nodes` indicar `engineHealthy: true`. O exercício usa
+   `X-Admin-Token` ao consultar a lista de nós.
 
 ## Lendo o código
 

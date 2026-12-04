@@ -44,6 +44,13 @@ message NodeRegister {
   // Last revision the backend reports as applied; drives the first
   // reconciliation decision.
   uint64 applied_revision = 4;
+  // Present only on a WireGuard node. Private keys never cross the channel.
+  WireGuardEndpoint wireguard = 5;
+}
+
+message WireGuardEndpoint {
+  string public_key = 1;
+  string endpoint = 2;
 }
 
 message NodeHeartbeat {

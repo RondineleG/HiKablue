@@ -553,7 +553,7 @@ is `tests/lab/session-e2e.sh --database-restore`.
 |---|---|---|
 | repeatable Debian installation | `deploy/debian/build-release.sh`, `install.sh` | `tests/deploy/install-rollback.test.sh` |
 | upgrade and rollback of binaries and units | `deploy/debian/rollback.sh` | same offline test |
-| service ownership | `deploy/debian/systemd/`, `service-scripts/` | historical Debian 12 startup and socket check; current upgrade and rollback under systemd pending |
+| service ownership | `deploy/debian/systemd/`, `service-scripts/` | Debian 13 QEMU install, upgrade, and rollback with active systemd services |
 | same-session rekey after backend restart | `control-dotnet/VpnControl/Services/NodeChannelService.cs`, `control-dotnet/VpnControl/Services/SessionProvisioning.cs`, `engine-rust/src/bin/vpn-cli.rs` | `BackendRestartRekeysSessionsAfterConfirmedEmptyStateAndKeepsTheirLeases` (Debian integration test passed with Docker) |
 | revoke during a pending backend reset | `NodeChannelService.cs`, `SessionService.cs` | `RevocationDuringBackendResetIsFinalizedByEmptyStateAck` (Debian test passed with Docker) |
 | expiry during a pending backend reset | `LeaseReaperWorker.cs`, `NodeChannelService.cs` | `ReaperDefersExpiredRevokeUntilPendingResetAck` (Debian test passed with Docker) |
@@ -676,8 +676,8 @@ repository.
 
 - [PR #27](https://github.com/RondineleG/HiKablue/pull/27) verified
   same-session recovery after engine restart and database restore in the
-  isolated Debian 13 lab. Upgrading and rolling back the current packages
-  with systemd running the services is the next deployment check.
+  isolated Debian 13 lab. The packaged upgrade and rollback
+  with systemd running the services also passed on a separate Debian 13 QEMU VM.
   [VM procedure](../../deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd)
 - `vpn-cli` and raw UDP remain isolated-lab tools; production client
   authentication and production traffic are not supported.

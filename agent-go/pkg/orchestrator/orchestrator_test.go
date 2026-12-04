@@ -421,6 +421,29 @@ func TestCommandWithoutRevisionDispatches(t *testing.T) {
 	}
 }
 
+func TestForcedSnapshotMustMatchNodeAndRevision(t *testing.T) {
+	c := newTestChannel(&stubHandler{})
+	now := time.Now()
+	cmd := command("1000", "backend-1", 5, now.Add(time.Minute))
+	cmd.NodeId = "edge-other"
+	snapshot := &edgev1.PeerSnapshot{Revision: 5}
+	cmd.Payload = &edgev1.ControlCommand_SyncState{SyncState: &edgev1.SyncState{
+		Force: true, Snapshot: snapshot,
+	}}
+	if ack, dispatch := c.evaluate(cmd, now); dispatch || ack.ErrorCode != edgev1.AckErrorCode_ACK_ERROR_INVALID_PAYLOAD {
+		t.Fatal("forced snapshot for another node was not rejected")
+	}
+	cmd.NodeId = "edge-1"
+	snapshot.Revision = 4
+	if ack, dispatch := c.evaluate(cmd, now); dispatch || ack.ErrorCode != edgev1.AckErrorCode_ACK_ERROR_INVALID_PAYLOAD {
+		t.Fatal("forced snapshot with mismatched revision was not rejected")
+	}
+	snapshot.Revision = 5
+	if _, dispatch := c.evaluate(cmd, now); !dispatch {
+		t.Fatal("forced snapshot with matching identity was rejected")
+	}
+}
+
 func TestDispatchCoversRevokeSyncAndUnknown(t *testing.T) {
 	h := &stubHandler{}
 	c := newTestChannel(h)

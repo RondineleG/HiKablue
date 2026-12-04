@@ -483,7 +483,9 @@ session scenarios in an isolated Debian 13 container. The two clients
 reached the service, client B stayed connected through A's revocation,
 and the restarted agent enforced the local expiry. The recovery scenarios
 in [Chapter 5](ch05-deployment-recovery.md) exercise `vpn-cli` supervision
-for one client. Running both clients under `vpn-cli` remains an open check.
+for one client. The `--two-cli` scenario now verifies revocation with two
+independently managed clients. The [WireGuard chapter](ch06-wireguard-split-tunnel.md)
+repeats that exercise using the kernel transport.
 
 ## Revisions
 

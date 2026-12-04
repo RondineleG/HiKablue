@@ -22,3 +22,10 @@ and service settings, or the [session lab](../tests/lab/session-e2e.md) to
 observe the full path.
 
 Run tests with `go test ./...` and build with `go build ./cmd/vpn-agent`.
+
+For the WireGuard lab, use `-serve` with `-wireguard-interface`,
+`-wireguard-private-key`, `-wireguard-cidr` and `-wireguard-endpoint`.
+Use an owner-only file for the local node key and a private `-state-dir`.
+The agent creates and owns the interface. The lab uses `-wireguard-netns`
+to put it in the exit namespace. Reproduce provisioning, connectivity and
+revocation with [the WireGuard session lab](../tests/lab/session-e2e.md).

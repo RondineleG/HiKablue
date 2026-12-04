@@ -110,6 +110,7 @@ func (c *Channel) run(ctx context.Context, client edgev1.EdgeOrchestratorClient)
 			BackendInstanceId: c.cfg.BackendInstanceId,
 			AgentVersion:      c.cfg.AgentVersion,
 			AppliedRevision:   atomic.LoadUint64(&c.replay.appliedRevision),
+			Wireguard:         c.cfg.WireGuard,
 		},
 	}}
 	if err := stream.Send(register); err != nil {
@@ -216,6 +217,13 @@ func (c *Channel) evaluate(cmd *edgev1.ControlCommand, now time.Time) (
 		ack.Outcome = edgev1.AckOutcome_ACK_OUTCOME_REJECTED
 		ack.ErrorCode = edgev1.AckErrorCode_ACK_ERROR_INVALID_PAYLOAD
 		ack.Error = "missing or invalid deadline"
+		return ack, false
+	}
+	if sync := cmd.GetSyncState(); sync != nil && sync.Force &&
+		(cmd.NodeId != c.cfg.NodeId || cmd.Revision == 0 || sync.GetSnapshot().GetRevision() != cmd.Revision) {
+		ack.Outcome = edgev1.AckOutcome_ACK_OUTCOME_REJECTED
+		ack.ErrorCode = edgev1.AckErrorCode_ACK_ERROR_INVALID_PAYLOAD
+		ack.Error = "forced snapshot does not match the command node and revision"
 		return ack, false
 	}
 	// An already-applied command can be confirmed without applying anything.

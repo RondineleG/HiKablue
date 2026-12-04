@@ -7,6 +7,18 @@ namespace VpnControl.Services;
 
 internal static class SessionProvisioning
 {
+    public const string WireGuardTransport = "wireguard";
+
+    public static bool IsWireGuardPublicKey(string? publicKey)
+    {
+        Span<byte> decoded = stackalloc byte[32];
+        return publicKey is { Length: 44 } &&
+               Convert.TryFromBase64String(publicKey, decoded, out var length) &&
+               length == decoded.Length &&
+               decoded.ContainsAnyExcept((byte)0) &&
+               Convert.ToBase64String(decoded) == publicKey;
+    }
+
     public static async Task<HashSet<int>> LoadUsedLabSessionIdsAsync(
         ControlDbContext db, string nodeId, CancellationToken cancellationToken)
     {
@@ -80,6 +92,19 @@ internal static class SessionProvisioning
 
     public static string SerializeProvisionPayload(SessionRow session)
     {
+        var peer = new
+        {
+            session_id = session.SessionId,
+            lab_session_id = session.LabSessionId,
+            virtual_ip = session.VirtualIp?.ToString(),
+            expires_at = session.ExpiresAt,
+            key_epoch = session.KeyEpoch,
+            key_ref = session.PeerPublicKey
+        };
+        if (session.Transport == WireGuardTransport)
+        {
+            return JsonSerializer.Serialize(new { peer });
+        }
         if (session.EgressKey is not { Length: 32 } ||
             session.IngressKey is not { Length: 32 } ||
             session.SenderIndex is null || session.PeerIndex is null)
@@ -90,15 +115,7 @@ internal static class SessionProvisioning
 
         return JsonSerializer.Serialize(new
         {
-            peer = new
-            {
-                session_id = session.SessionId,
-                lab_session_id = session.LabSessionId,
-                virtual_ip = session.VirtualIp?.ToString(),
-                expires_at = session.ExpiresAt,
-                key_epoch = session.KeyEpoch,
-                key_ref = session.PeerPublicKey
-            },
+            peer,
             key_material = new
             {
                 key_epoch = session.KeyEpoch,

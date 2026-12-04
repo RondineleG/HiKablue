@@ -13,6 +13,8 @@ public sealed class NodeRow
     public DateTimeOffset RegisteredAt { get; set; }
     public DateTimeOffset? LastSeenAt { get; set; }
     public bool EngineHealthy { get; set; }
+    public string? WireGuardPublicKey { get; set; }
+    public string? WireGuardEndpoint { get; set; }
     // Per-node desired-state revision; bumped inside the same transaction
     // that writes each outbox command.
     public long DesiredRevision { get; set; }
@@ -32,6 +34,7 @@ public sealed class SessionRow
     // Client key material reference, opaque to the control plane but
     // persisted so the ProvisionPeer command can carry it to the backend.
     public string? PeerPublicKey { get; set; }
+    public string Transport { get; set; } = "lab";
     public SessionStatus Status { get; set; }
     public IPAddress? VirtualIp { get; set; }
     public required string NodeId { get; set; }

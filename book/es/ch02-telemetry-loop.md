@@ -111,7 +111,8 @@ sin privilegios — e imprime `telemetry-demo: PASS` solo después de observar:
 3. tras `SIGTERM`, el fetch del agente falla y el siguiente heartbeat que
    el script reenvía reporta `engineHealthy: false`;
 4. tras el reinicio, `GetMetrics` vuelve a responder y el siguiente
-   heartbeat hace que `GET /v1/nodes` muestre `engineHealthy: true`.
+   heartbeat hace que `GET /v1/nodes` muestre `engineHealthy: true`. El
+   ejercicio usa `X-Admin-Token` al leer la lista de nodos.
 
 ## Leyendo el código
 

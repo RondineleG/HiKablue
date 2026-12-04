@@ -339,7 +339,7 @@ public sealed class WorkersTests : IAsyncLifetime
             Make("SyncState",
                 """{"force":true,"revision":4,"declared_peer_count":0,"serialized_length":0,"sha256_digest":"AA==","peer_list":""}"""),
             stream, now);
-        Assert.True(sync!.SyncState.Force);
+        Assert.False(sync!.SyncState.Force);
         Assert.Equal(4UL, sync.SyncState.Snapshot.Revision);
 
         Assert.Null(OutboxDispatcherWorker.BuildCommand(

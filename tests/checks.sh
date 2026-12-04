@@ -153,6 +153,8 @@ if [ "$run_lab" -eq 1 ]; then
         sudo tests/lab/telemetry-demo-safety.test.sh
     run_step "lab integration: milestone 4 sessions normal revocation" \
         tests/lab/session-e2e.sh
+    run_step "lab integration: two independently supervised clients" \
+        tests/lab/session-e2e.sh --two-cli
     run_step "lab integration: milestone 4 sessions gRPC reconciliation" \
         tests/lab/session-e2e.sh --drop
     run_step "lab integration: milestone 4 local expiry across agent restart" \
@@ -161,6 +163,8 @@ if [ "$run_lab" -eq 1 ]; then
         tests/lab/session-e2e.sh --engine-restart
     run_step "lab integration: milestone 5 same-session recovery after database restore" \
         tests/lab/session-e2e.sh --database-restore
+    run_step "lab integration: milestone 6 WireGuard split tunnel" \
+        tests/lab/session-e2e.sh --wireguard
     run_step "lab integration: session resource ownership regressions (sudo)" \
         sudo tests/lab/session-e2e-safety.test.sh
 else

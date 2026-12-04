@@ -477,7 +477,9 @@ escenarios en un contenedor Debian 13 aislado. Los dos clientes accedieron
 al servicio, B siguió conectado durante la revocación de A y el agente
 reiniciado aplicó el vencimiento local. Los escenarios de recuperación del
 [capítulo 5](ch05-deployment-recovery.md) prueban la supervisión con
-`vpn-cli` para un cliente. Falta comprobar ambos clientes con `vpn-cli`.
+`vpn-cli` para un cliente. El escenario `--two-cli` verifica la revocación con dos
+clientes gestionados por separado. El [capítulo de WireGuard](ch06-wireguard-split-tunnel.md)
+repite el ejercicio con el transporte del kernel.
 
 ## Revisiones
 

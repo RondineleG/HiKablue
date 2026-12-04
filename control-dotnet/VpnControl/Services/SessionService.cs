@@ -45,15 +45,16 @@ public sealed class SessionService(
     private static string StatusUrl(Guid id) => $"/v1/sessions/{id}";
 
     private static SessionView ToView(SessionRow row, string? sessionToken = null,
-        string? backendInstanceId = null) => new(
+        string? backendInstanceId = null, WireGuardConfiguration? wireGuard = null) => new(
         row.SessionId, row.Status.ToString().ToLowerInvariant(),
         row.VirtualIp?.ToString(), row.NodeId, row.LabSessionId,
         row.ExpiresAt, row.FailureReason, StatusUrl(row.SessionId),
         row.EgressKey is null ? null : Convert.ToBase64String(row.EgressKey),
         row.IngressKey is null ? null : Convert.ToBase64String(row.IngressKey),
-        row.SenderIndex, row.PeerIndex, sessionToken, row.KeyEpoch, backendInstanceId);
+        row.SenderIndex, row.PeerIndex, sessionToken, row.KeyEpoch, backendInstanceId, row.Transport, wireGuard);
 
-    private sealed record SessionSnapshot(SessionRow Session, string? BackendInstanceId);
+    private sealed record SessionSnapshot(SessionRow Session, string? BackendInstanceId,
+        string? WireGuardPublicKey, string? WireGuardEndpoint);
 
     // Read the current backend identity and the associated session row in one
     // SQL statement so registration cannot split the two across generations.
@@ -61,7 +62,8 @@ public sealed class SessionService(
         from session in sessions.AsNoTracking()
         join node in db.Nodes on session.NodeId equals node.NodeId into sessionNodes
         from node in sessionNodes.DefaultIfEmpty()
-        select new SessionSnapshot(session, node == null ? null : node.BackendInstanceId);
+        select new SessionSnapshot(session, node == null ? null : node.BackendInstanceId,
+            node == null ? null : node.WireGuardPublicKey, node == null ? null : node.WireGuardEndpoint);
 
     private RequestResult<SessionView> StatusResult(SessionSnapshot snapshot,
         string? token = null, string? message = null)
@@ -75,7 +77,17 @@ public sealed class SessionService(
             return RequestResult<SessionView>.WithError(
                 "session backend is waiting for registration", EResultStatus.Unavailable);
         }
-        return RequestResult<SessionView>.Success(ToView(session, token, backendInstanceId), message);
+        WireGuardConfiguration? wireGuard = null;
+        if (session.Status == SessionStatus.Active && session.Transport == SessionProvisioning.WireGuardTransport)
+        {
+            if (snapshot.WireGuardPublicKey is null || snapshot.WireGuardEndpoint is null)
+            {
+                return RequestResult<SessionView>.WithError(
+                    "WireGuard node is waiting for configuration", EResultStatus.Unavailable);
+            }
+            wireGuard = new(snapshot.WireGuardPublicKey, snapshot.WireGuardEndpoint);
+        }
+        return RequestResult<SessionView>.Success(ToView(session, token, backendInstanceId, wireGuard), message);
     }
 
     private static string HashSessionToken(string token) =>
@@ -141,13 +153,26 @@ public sealed class SessionService(
 
     private static string HashRequest(string subject, CreateSessionRequest request)
     {
-        var canonical = JsonSerializer.Serialize(new[] { subject, request.NodeId ?? "", request.PeerPublicKey ?? "", request.TtlSeconds?.ToString() ?? "" });
+        string[] fields = [subject, request.NodeId ?? "", request.PeerPublicKey ?? "", request.TtlSeconds?.ToString() ?? ""];
+        if (request.Transport == SessionProvisioning.WireGuardTransport)
+        {
+            fields = [.. fields, SessionProvisioning.WireGuardTransport];
+        }
+        var canonical = JsonSerializer.Serialize(fields);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
     public async Task<RequestResult<SessionView>> CreateSessionAsync(CreateSessionRequest request,
         string subject, string? idempotencyKey, CancellationToken cancellationToken = default)
     {
+        var transport = request.Transport ?? "lab";
+        var wireGuard = transport == SessionProvisioning.WireGuardTransport;
+        if ((transport != "lab" && !wireGuard) ||
+            (wireGuard && !SessionProvisioning.IsWireGuardPublicKey(request.PeerPublicKey)))
+        {
+            return RequestResult<SessionView>.WithError(
+                "invalid transport or WireGuard public key", EResultStatus.HasValidation);
+        }
         var hash = HashRequest(subject, request);
 
         if (idempotencyKey is not null)
@@ -169,7 +194,7 @@ public sealed class SessionService(
             }
         }
 
-        var node = await PickNodeAsync(request.NodeId, cancellationToken);
+        var node = await PickNodeAsync(request.NodeId, wireGuard, cancellationToken);
         if (node is null)
         {
             return RequestResult<SessionView>.WithError(
@@ -199,6 +224,22 @@ public sealed class SessionService(
             try
             {
                 await EnsureNodeLockedAsync(node.NodeId, node, cancellationToken);
+                var registered = await db.Nodes.AsNoTracking().SingleAsync(n => n.NodeId == node.NodeId, cancellationToken);
+                if (wireGuard != (registered.WireGuardPublicKey is not null) ||
+                    (wireGuard && !streams.HasRegisteredBackend(node.NodeId, registered.BackendInstanceId)))
+                {
+                    return RequestResult<SessionView>.WithError(
+                        "node is not registered for the requested transport", EResultStatus.Unavailable);
+                }
+                if (wireGuard && await db.Sessions.AnyAsync(s => s.NodeId == node.NodeId &&
+                    s.Transport == SessionProvisioning.WireGuardTransport && s.PeerPublicKey == request.PeerPublicKey &&
+                    (s.Status == SessionStatus.Pending || s.Status == SessionStatus.Active ||
+                     s.Status == SessionStatus.Revoking), cancellationToken))
+                {
+                    return RequestResult<SessionView>.WithError(
+                        "WireGuard public key already belongs to a live session on this node",
+                        EResultStatus.EntityAlreadyExists);
+                }
                 if (await BackendResetState.HasPendingBackendResetAsync(db, node.NodeId, cancellationToken))
                 {
                     await tx.RollbackAsync(cancellationToken);
@@ -229,11 +270,6 @@ public sealed class SessionService(
                 }
 
                 var now = DateTimeOffset.UtcNow;
-                var usedIndexes = await SessionProvisioning.LoadUsedWireIndexesAsync(
-                    db, cancellationToken);
-                var (senderIndex, peerIndex) =
-                    SessionProvisioning.AllocateWireIndexes(usedIndexes);
-                var (egressKey, ingressKey) = SessionProvisioning.CreateDirectionalKeys();
                 // key_epoch is unique per node stream while the node row lock
                 // makes this single-issuer. Rust tombstoning treats epochs as
                 // backend-unique, so two peers must never share epoch 1.
@@ -248,19 +284,22 @@ public sealed class SessionService(
                     RequestHash = hash,
                     OwnerSubject = subject,
                     PeerPublicKey = request.PeerPublicKey,
+                    Transport = transport,
                     Status = SessionStatus.Pending,
                     VirtualIp = free,
                     NodeId = node.NodeId,
                     LabSessionId = labId,
                     KeyEpoch = keyEpoch,
-                    EgressKey = egressKey,
-                    IngressKey = ingressKey,
-                    SenderIndex = senderIndex,
-                    PeerIndex = peerIndex,
                     ExpiresAt = now.AddSeconds(ttl),
                     CreatedAt = now,
                     UpdatedAt = now
                 };
+                if (!wireGuard)
+                {
+                    var used = await SessionProvisioning.LoadUsedWireIndexesAsync(db, cancellationToken);
+                    (row.SenderIndex, row.PeerIndex) = SessionProvisioning.AllocateWireIndexes(used);
+                    (row.EgressKey, row.IngressKey) = SessionProvisioning.CreateDirectionalKeys();
+                }
                 row.SessionTokenHash = HashSessionToken(bootstrapToken);
                 var revision = await BumpRevisionAsync(node.NodeId, cancellationToken);
                 var command = new OutboxRow
@@ -407,7 +446,7 @@ public sealed class SessionService(
         return RequestResult<SessionView>.Success(ToView(row), "revocation pending");
     }
 
-    private async Task<Entities.Node?> PickNodeAsync(string? requested, CancellationToken ct)
+    private async Task<Entities.Node?> PickNodeAsync(string? requested, bool wireGuard, CancellationToken ct)
     {
         var result = await nodes.GetNodesAsync(ct);
         if (!result.IsSuccess || result.Data is null)
@@ -422,7 +461,11 @@ public sealed class SessionService(
             .Where(o => BackendResetState.IsPendingResetPayload(o.Payload))
             .Select(o => o.NodeId)
             .ToHashSet();
-        var eligible = result.Data.Where(n => n.EngineHealthy && !resetting.Contains(n.NodeId)).ToList();
+        var wireGuardNodes = await db.Nodes.AsNoTracking()
+            .Where(n => n.WireGuardPublicKey != null)
+            .Select(n => n.NodeId).ToHashSetAsync(ct);
+        var eligible = result.Data.Where(n => n.EngineHealthy && !resetting.Contains(n.NodeId) &&
+            wireGuardNodes.Contains(n.NodeId) == wireGuard);
         return requested is null
             ? eligible.MaxBy(n => n.LastSeen)
             : eligible.FirstOrDefault(n => n.NodeId == requested);

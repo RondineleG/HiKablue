@@ -107,7 +107,8 @@ unprivileged — and prints `telemetry-demo: PASS` only after observing:
 3. after `SIGTERM`, the agent's fetch fails and the next heartbeat the
    script forwards reports `engineHealthy: false`;
 4. after restart, `GetMetrics` answers again and the next heartbeat makes
-   `GET /v1/nodes` report `engineHealthy: true`.
+   `GET /v1/nodes` report `engineHealthy: true`. The exercise uses
+   `X-Admin-Token` when reading the node list.
 
 ## Reading the code
 

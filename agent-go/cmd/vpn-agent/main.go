@@ -65,7 +65,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return runWithContext(context.Background(), args, stdout, stderr)
 }
 
-func runWithContext(parent context.Context, args []string, stdout, stderr io.Writer) int {
+func runWithContext(parent context.Context, args []string, stdout, stderr io.Writer) (exitCode int) {
 	fs := flag.NewFlagSet("vpn-agent", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	sock := fs.String("metrics-sock", "/run/vpn/engine.sock", "engine metrics Unix socket")
@@ -79,6 +79,11 @@ func runWithContext(parent context.Context, args []string, stdout, stderr io.Wri
 	nodeID := fs.String("node-id", "", "SPIFFE node id embedded in the node certificate")
 	agentVersion := fs.String("agent-version", "dev", "agent version reported on NodeRegister")
 	stateDir := fs.String("state-dir", "/run/vpn/agent-state", "private writable directory for agent expiry state")
+	wireGuardInterface := fs.String("wireguard-interface", "", "dedicated WireGuard interface name for -serve")
+	wireGuardKey := fs.String("wireguard-private-key", "", "owner-only file containing the node WireGuard private key")
+	wireGuardCIDR := fs.String("wireguard-cidr", "", "node IPv4 address and CIDR on the WireGuard tunnel")
+	wireGuardEndpoint := fs.String("wireguard-endpoint", "", "advertised IPv4 address and UDP listen port")
+	wireGuardNamespace := fs.String("wireguard-netns", "", "isolated lab namespace for WireGuard operations")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -106,45 +111,96 @@ func runWithContext(parent context.Context, args []string, stdout, stderr io.Wri
 
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	expiryStatePath, err := agent.PrepareExpiryStateDir(*stateDir)
-	if err != nil {
-		fmt.Fprintln(stderr, "vpn-agent:", err)
-		return 1
-	}
-	control := agent.ControlClient{SocketPath: *controlSock, Timeout: 2 * time.Second}
-	sessions, err := control.Sessions(ctx)
-	if err != nil {
-		fmt.Fprintln(stderr, "vpn-agent: read engine backend instance:", err)
-		return 1
-	}
-	handler := agent.NewEngineHandler(*controlSock, *sock)
-	handler.ExpiryStatePath = expiryStatePath
-	if err := handler.LoadExpiryState(); err != nil {
-		fmt.Fprintln(stderr, "vpn-agent: load expiry state:", err)
-		return 1
-	}
 	cfg := orchestrator.Config{
 		Address:           *address,
 		CaPath:            *caPath,
 		CertPath:          *certPath,
 		KeyPath:           *keyPath,
 		NodeId:            *nodeID,
-		BackendInstanceId: sessions.BackendInstanceID,
 		AgentVersion:      *agentVersion,
 		HeartbeatInterval: 2 * time.Second,
+	}
+	var handler orchestrator.Handler
+	var runExpiry func(context.Context, time.Duration)
+	var watch func(context.Context) bool
+	if *wireGuardInterface != "" {
+		wg, err := agent.StartWireGuard(ctx, agent.WireGuardConfig{
+			Interface: *wireGuardInterface, PrivateKey: *wireGuardKey, CIDR: *wireGuardCIDR,
+			Endpoint: *wireGuardEndpoint, StateDir: *stateDir, Namespace: *wireGuardNamespace,
+		})
+		if err != nil {
+			fmt.Fprintln(stderr, "vpn-agent: initialize WireGuard:", err)
+			return 1
+		}
+		defer func() {
+			if err := wg.Close(); err != nil {
+				fmt.Fprintln(stderr, "vpn-agent: clean up WireGuard:", err)
+				exitCode = 1
+			}
+		}()
+		handler = wg
+		runExpiry = wg.RunExpiryLoop
+		cfg.BackendInstanceId, cfg.WireGuard = wg.Registration()
+		watch = func(ctx context.Context) bool {
+			ticker := time.NewTicker(500 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return false
+				case <-ticker.C:
+					if !wg.EngineHealthy() {
+						return ctx.Err() == nil
+					}
+				}
+			}
+		}
+	} else {
+		if *wireGuardKey != "" || *wireGuardCIDR != "" || *wireGuardEndpoint != "" || *wireGuardNamespace != "" {
+			fmt.Fprintln(stderr, "vpn-agent: WireGuard options require -wireguard-interface")
+			return 2
+		}
+		expiryStatePath, err := agent.PrepareExpiryStateDir(*stateDir)
+		if err != nil {
+			fmt.Fprintln(stderr, "vpn-agent:", err)
+			return 1
+		}
+		control := agent.ControlClient{SocketPath: *controlSock, Timeout: 2 * time.Second}
+		sessions, err := control.Sessions(ctx)
+		if err != nil {
+			fmt.Fprintln(stderr, "vpn-agent: read engine backend instance:", err)
+			return 1
+		}
+		engine := agent.NewEngineHandler(*controlSock, *sock)
+		engine.ExpiryStatePath = expiryStatePath
+		if err := engine.LoadExpiryState(); err != nil {
+			fmt.Fprintln(stderr, "vpn-agent: load expiry state:", err)
+			return 1
+		}
+		cfg.BackendInstanceId = sessions.BackendInstanceID
+		handler = engine
+		runExpiry = engine.RunExpiryLoop
+		watch = func(ctx context.Context) bool {
+			return watchBackendInstance(ctx, control, cfg.BackendInstanceId)
+		}
 	}
 	cfg.ReplayState = orchestrator.NewReplayState(cfg.NodeId, cfg.BackendInstanceId)
 
 	runCtx, cancelRun := context.WithCancel(ctx)
-	go handler.RunExpiryLoop(runCtx, 500*time.Millisecond)
+	expiryDone := make(chan struct{})
+	go func() {
+		defer close(expiryDone)
+		runExpiry(runCtx, 500*time.Millisecond)
+	}()
 	backendChanged := make(chan bool)
 	go func() {
-		changed := watchBackendInstance(runCtx, control, cfg.BackendInstanceId)
+		changed := watch(runCtx)
 		cancelRun()
 		backendChanged <- changed
 	}()
 	defer func() {
 		cancelRun()
+		<-expiryDone
 		if <-backendChanged {
 			fmt.Fprintln(stderr, "vpn-agent: engine backend instance changed; exiting for supervised restart")
 		}
