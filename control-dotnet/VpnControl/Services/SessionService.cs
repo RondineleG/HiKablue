@@ -31,7 +31,8 @@ public sealed class SessionService(
     ControlDbContext db,
     INodeService nodes,
     IConfiguration config,
-    ILogger<SessionService> logger) : ISessionService
+    ILogger<SessionService> logger,
+    NodeStreamRegistry streams) : ISessionService
 {
     private const int MaxAttempts = 3;
     private const int MaxPoolAddresses = 65536;
@@ -43,13 +44,39 @@ public sealed class SessionService(
 
     private static string StatusUrl(Guid id) => $"/v1/sessions/{id}";
 
-    private static SessionView ToView(SessionRow row, string? sessionToken = null) => new(
+    private static SessionView ToView(SessionRow row, string? sessionToken = null,
+        string? backendInstanceId = null) => new(
         row.SessionId, row.Status.ToString().ToLowerInvariant(),
         row.VirtualIp?.ToString(), row.NodeId, row.LabSessionId,
         row.ExpiresAt, row.FailureReason, StatusUrl(row.SessionId),
         row.EgressKey is null ? null : Convert.ToBase64String(row.EgressKey),
         row.IngressKey is null ? null : Convert.ToBase64String(row.IngressKey),
-        row.SenderIndex, row.PeerIndex, sessionToken);
+        row.SenderIndex, row.PeerIndex, sessionToken, row.KeyEpoch, backendInstanceId);
+
+    private sealed record SessionSnapshot(SessionRow Session, string? BackendInstanceId);
+
+    // Read the current backend identity and the associated session row in one
+    // SQL statement so registration cannot split the two across generations.
+    private IQueryable<SessionSnapshot> SessionSnapshots(IQueryable<SessionRow> sessions) =>
+        from session in sessions.AsNoTracking()
+        join node in db.Nodes on session.NodeId equals node.NodeId into sessionNodes
+        from node in sessionNodes.DefaultIfEmpty()
+        select new SessionSnapshot(session, node == null ? null : node.BackendInstanceId);
+
+    private RequestResult<SessionView> StatusResult(SessionSnapshot snapshot,
+        string? token = null, string? message = null)
+    {
+        var session = snapshot.Session;
+        var backendInstanceId = snapshot.BackendInstanceId;
+        if (session.Status == SessionStatus.Active &&
+            (session.NodeId is null || string.IsNullOrEmpty(backendInstanceId) ||
+             !streams.HasRegisteredBackend(session.NodeId, backendInstanceId)))
+        {
+            return RequestResult<SessionView>.WithError(
+                "session backend is waiting for registration", EResultStatus.Unavailable);
+        }
+        return RequestResult<SessionView>.Success(ToView(session, token, backendInstanceId), message);
+    }
 
     private static string HashSessionToken(string token) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
@@ -61,7 +88,7 @@ public sealed class SessionService(
     {
         token = "";
         var secret = config["VpnControl:SessionTokenSecret"];
-        if (string.IsNullOrWhiteSpace(secret) || secret.Length < 32)
+        if (string.IsNullOrWhiteSpace(secret) || Encoding.UTF8.GetByteCount(secret) < 32)
         {
             return false;
         }
@@ -125,20 +152,20 @@ public sealed class SessionService(
 
         if (idempotencyKey is not null)
         {
-            var replay = await db.Sessions.AsNoTracking()
-                .FirstOrDefaultAsync(s => s.IdempotencyKey == idempotencyKey, cancellationToken);
+            var replay = await SessionSnapshots(db.Sessions.Where(s => s.IdempotencyKey == idempotencyKey))
+                .FirstOrDefaultAsync(cancellationToken);
             if (replay is not null)
             {
-                if (replay.RequestHash != hash)
+                if (replay.Session.RequestHash != hash)
                 {
                     return RequestResult<SessionView>.WithError(
                         "idempotency key was already used with a different payload",
                         EResultStatus.EntityAlreadyExists);
                 }
-                var replayToken = await IssueSessionTokenAsync(replay, cancellationToken);
+                var replayToken = await IssueSessionTokenAsync(replay.Session, cancellationToken);
                 return replayToken is null
                     ? RequestResult<SessionView>.WithError("session token secret is not configured", EResultStatus.HasError)
-                    : RequestResult<SessionView>.Success(ToView(replay, replayToken), "idempotent replay");
+                    : StatusResult(replay, replayToken, "idempotent replay");
             }
         }
 
@@ -180,12 +207,9 @@ public sealed class SessionService(
                         EResultStatus.Unavailable);
                 }
 
-                var labId = await db.Sessions
-                    .Where(s => s.NodeId == node.NodeId &&
-                                (s.Status == SessionStatus.Pending || s.Status == SessionStatus.Active ||
-                                 s.Status == SessionStatus.Revoking))
-                    .Select(s => (int?)s.LabSessionId)
-                    .MaxAsync(cancellationToken) + 1 ?? 1;
+                var usedLabSessionIds = await SessionProvisioning.LoadUsedLabSessionIdsAsync(
+                    db, node.NodeId, cancellationToken);
+                var labId = SessionProvisioning.AllocateLabSessionId(usedLabSessionIds);
 
                 // Probe dispersion (ADR-0001 §3): hash-seeded order over the
                 // WHOLE pool, never a linear scan from index 0 and never a
@@ -205,7 +229,11 @@ public sealed class SessionService(
                 }
 
                 var now = DateTimeOffset.UtcNow;
-                var (senderIndex, peerIndex) = await AllocateWireIndexesAsync(cancellationToken);
+                var usedIndexes = await SessionProvisioning.LoadUsedWireIndexesAsync(
+                    db, cancellationToken);
+                var (senderIndex, peerIndex) =
+                    SessionProvisioning.AllocateWireIndexes(usedIndexes);
+                var (egressKey, ingressKey) = SessionProvisioning.CreateDirectionalKeys();
                 // key_epoch is unique per node stream while the node row lock
                 // makes this single-issuer. Rust tombstoning treats epochs as
                 // backend-unique, so two peers must never share epoch 1.
@@ -225,8 +253,8 @@ public sealed class SessionService(
                     NodeId = node.NodeId,
                     LabSessionId = labId,
                     KeyEpoch = keyEpoch,
-                    EgressKey = RandomNumberGenerator.GetBytes(32),
-                    IngressKey = RandomNumberGenerator.GetBytes(32),
+                    EgressKey = egressKey,
+                    IngressKey = ingressKey,
                     SenderIndex = senderIndex,
                     PeerIndex = peerIndex,
                     ExpiresAt = now.AddSeconds(ttl),
@@ -242,23 +270,7 @@ public sealed class SessionService(
                     CommandType = "ProvisionPeer",
                     Revision = revision,
                     CreatedAt = now,
-                    Payload = JsonSerializer.Serialize(new
-                    {
-                        peer = new
-                        {
-                            session_id = sessionId, lab_session_id = labId,
-                            virtual_ip = free.ToString(), expires_at = row.ExpiresAt,
-                            key_epoch = row.KeyEpoch, key_ref = request.PeerPublicKey
-                        },
-                        key_material = new
-                        {
-                            key_epoch = row.KeyEpoch,
-                            egress_key = row.EgressKey,
-                            ingress_key = row.IngressKey,
-                            sender_index = row.SenderIndex,
-                            peer_index = row.PeerIndex
-                        }
-                    })
+                    Payload = SessionProvisioning.SerializeProvisionPayload(row)
                 };
                 db.Sessions.Add(row);
                 db.Outbox.Add(command);
@@ -288,20 +300,20 @@ public sealed class SessionService(
         {
             // A concurrent request may have committed this key between our
             // replay check and the insert: re-read instead of reporting 503.
-            var replay = await db.Sessions.AsNoTracking()
-                .FirstOrDefaultAsync(s => s.IdempotencyKey == idempotencyKey, cancellationToken);
+            var replay = await SessionSnapshots(db.Sessions.Where(s => s.IdempotencyKey == idempotencyKey))
+                .FirstOrDefaultAsync(cancellationToken);
             if (replay is not null)
             {
-                if (replay.RequestHash != hash)
+                if (replay.Session.RequestHash != hash)
                 {
                     return RequestResult<SessionView>.WithError(
                         "idempotency key was already used with a different payload",
                         EResultStatus.EntityAlreadyExists);
                 }
-                var replayToken = await IssueSessionTokenAsync(replay, cancellationToken);
+                var replayToken = await IssueSessionTokenAsync(replay.Session, cancellationToken);
                 return replayToken is null
                     ? RequestResult<SessionView>.WithError("session token secret is not configured", EResultStatus.HasError)
-                    : RequestResult<SessionView>.Success(ToView(replay, replayToken), "idempotent replay");
+                    : StatusResult(replay, replayToken, "idempotent replay");
             }
         }
 
@@ -318,13 +330,14 @@ public sealed class SessionService(
     public async Task<RequestResult<SessionView>> GetSessionAsync(Guid sessionId, string subject, bool isAdmin,
         string? sessionToken = null, CancellationToken cancellationToken = default)
     {
-        var row = await db.Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.SessionId == sessionId, cancellationToken);
-        if (row is null || (!isAdmin &&
+        var snapshot = await SessionSnapshots(db.Sessions.Where(s => s.SessionId == sessionId))
+            .FirstOrDefaultAsync(cancellationToken);
+        if (snapshot is not { Session: var row } || (!isAdmin &&
                 (row.OwnerSubject != subject || !SessionTokenMatches(row, sessionToken))))
         {
             return RequestResult<SessionView>.WithError("session not found", EResultStatus.EntityNotFound);
         }
-        return RequestResult<SessionView>.Success(ToView(row));
+        return StatusResult(snapshot);
     }
 
     public async Task<RequestResult<SessionView>> RevokeSessionAsync(Guid sessionId, string subject, bool isAdmin,
@@ -347,24 +360,48 @@ public sealed class SessionService(
 
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
         await LockNodeAsync(row.NodeId, cancellationToken);
-        var revision = await BumpRevisionAsync(row.NodeId, cancellationToken);
+        var entry = db.Entry(row);
+        await entry.ReloadAsync(cancellationToken);
+        if (entry.State == EntityState.Detached)
+        {
+            return RequestResult<SessionView>.WithError(
+                "session not found", EResultStatus.EntityNotFound);
+        }
+        if (row.Status is SessionStatus.Revoked or SessionStatus.Failed)
+        {
+            return RequestResult<SessionView>.Success(ToView(row), "already terminal");
+        }
+        if (row.Status == SessionStatus.Revoking)
+        {
+            return RequestResult<SessionView>.Success(ToView(row), "revocation already in progress");
+        }
+
+        var resetPending = await BackendResetState.HasPendingBackendResetAsync(
+            db, row.NodeId, cancellationToken);
+        long? revision = resetPending
+            ? null
+            : await BumpRevisionAsync(row.NodeId, cancellationToken);
         var now = DateTimeOffset.UtcNow;
         // The lease stays reserved until the backend confirms removal
-        // (spec §6); only the status moves to revoking here.
+        // (spec §6); during a pending backend reset, its empty-state ACK
+        // confirms removal without a separate RevokePeer command.
         row.Status = SessionStatus.Revoking;
         row.UpdatedAt = now;
-        db.Outbox.Add(new OutboxRow
+        if (revision is not null)
         {
-            CommandId = Guid.NewGuid(),
-            NodeId = row.NodeId,
-            CommandType = "RevokePeer",
-            Revision = revision,
-            CreatedAt = now,
-            Payload = JsonSerializer.Serialize(new
+            db.Outbox.Add(new OutboxRow
             {
-                session_id = row.SessionId, lab_session_id = row.LabSessionId, reason = "user_revoked"
-            })
-        });
+                CommandId = Guid.NewGuid(),
+                NodeId = row.NodeId,
+                CommandType = "RevokePeer",
+                Revision = revision.Value,
+                CreatedAt = now,
+                Payload = JsonSerializer.Serialize(new
+                {
+                    session_id = row.SessionId, lab_session_id = row.LabSessionId, reason = "user_revoked"
+                })
+            });
+        }
         await db.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
         return RequestResult<SessionView>.Success(ToView(row), "revocation pending");
@@ -389,28 +426,6 @@ public sealed class SessionService(
         return requested is null
             ? eligible.MaxBy(n => n.LastSeen)
             : eligible.FirstOrDefault(n => n.NodeId == requested);
-    }
-
-    private async Task<(uint Sender, uint Peer)> AllocateWireIndexesAsync(CancellationToken ct)
-    {
-        var used = (await db.Sessions.AsNoTracking()
-                .Where(s => s.SenderIndex != null || s.PeerIndex != null)
-                .Select(s => new { s.SenderIndex, s.PeerIndex })
-                .ToListAsync(ct))
-            .SelectMany(x => new[] { x.SenderIndex, x.PeerIndex })
-            .Where(x => x.HasValue)
-            .Select(x => x!.Value)
-            .ToHashSet();
-        for (var tries = 0; tries < 128; tries++)
-        {
-            var sender = (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
-            var peer = (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
-            if (sender != peer && !used.Contains(sender) && !used.Contains(peer))
-            {
-                return (sender, peer);
-            }
-        }
-        throw new InvalidOperationException("unable to allocate unique wire indexes");
     }
 
     private async Task EnsureNodeLockedAsync(string nodeId, Entities.Node node, CancellationToken ct)
