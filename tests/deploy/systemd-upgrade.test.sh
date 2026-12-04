@@ -260,6 +260,7 @@ verify_managed_client() {
     [ "$(runuser -u postgres -- psql -d "$db" -Atc "SELECT count(*) FROM ip_leases WHERE session_id = '$old'")" = 0 ]
     wait_for probe
     systemctl stop hikablue-client.service
+    [ "$(systemctl show -p Result --value hikablue-client.service)" = success ]
     wait_for admin_session_state "$new" revoked
     if ip -n "$ns" link show dev hkc0 >/dev/null 2>&1; then
         echo 'managed client interface survived shutdown' >&2
@@ -316,7 +317,9 @@ prime_wireguard_session_api() {
     body=$(jq -cn --arg key "$key" '{nodeId:"exit-node",transport:"wireguard",peerPublicKey:$key,ttlSeconds:180}')
     local headers=(-H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)"
         -H 'X-Subject: fixture-warmup' -H 'Content-Type: application/json')
-    id=$(api --max-time 90 "${headers[@]}" -d "$body" "$url/v1/sessions" | jq -er '.data.sessionId')
+    # An agent heartbeat can precede the empty-state ACK that opens its pool.
+    id=$(api --max-time 90 --retry 10 --retry-delay 2 --retry-max-time 90 \
+        "${headers[@]}" -d "$body" "$url/v1/sessions" | jq -er '.data.sessionId')
     wait_for admin_session_state "$id" active
     api -X DELETE -H "@$work/admin.headers" "$url/v1/sessions/$id" >/dev/null
     wait_for admin_session_state "$id" revoked

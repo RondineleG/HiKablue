@@ -13,6 +13,7 @@ StateDirectoryMode=0700
 ExecStart=/opt/hikablue/current/bin/hikablue-client-service
 Restart=on-failure
 RestartSec=5s
+KillMode=mixed
 TimeoutStopSec=35s
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
 NoNewPrivileges=true
