@@ -171,6 +171,10 @@ The script passes a fixed lab `--key` and complementary indexes on both
 ends; `tests/lab/telemetry-demo.sh` stays plaintext, proving backward
 compatibility.
 
+In the [session lab](../../tests/lab/session-e2e.md), the HTTP service must
+answer from its own namespace before the clients each test the tunnel
+through the exit node.
+
 ## What was verified
 
 **Historical baseline (`r0`, [PR #14](https://github.com/RondineleG/HiKablue/pull/14)).**
@@ -370,8 +374,6 @@ pub fn activate(&self, lab_session_id: Option<u32>, key_epoch: u64) -> Result<u6
   overflow to raise `NonceExhaustionNeedsRekey`.
 - **Zeroizing** — a wrapper that overwrites memory with zeros on drop,
   so the key does not linger in RAM.
-
-In the session lab, the HTTP service must answer from its own namespace before either client tests the tunnel. Then each client independently checks the response through the exit node.
 
 ## Exercise — predict the wire before looking
 

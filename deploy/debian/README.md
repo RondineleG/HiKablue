@@ -158,15 +158,18 @@ sudo systemctl stop hikablue-control.service   # control-plane host
 
 ```bash
 sudo deploy/debian/rollback.sh
+# Verify the live settings and credentials before restarting.
 sudo systemctl restart hikablue-engine.service hikablue-agent.service
 # or, on the control-plane host:
 sudo systemctl restart hikablue-control.service
 ```
 
 `rollback.sh` checks and stages the previous release's units before it
-changes the installed files. It restores the units, switches `current`, and
-records the displaced release as the new rollback target. Before restarting,
-check that the live settings and credentials match the restored units.
+changes the installed files. It aborts preflight if a previous unit is
+missing or an installed unit path is a directory. It restores the units,
+switches `current`, and records the displaced release as the new rollback
+target. Before restarting, check that the live settings and credentials
+match the restored units.
 Keep database migrations backward-compatible within the supported rollback
 window. Restore the pre-upgrade database backup if the older release cannot
 use the upgraded schema.

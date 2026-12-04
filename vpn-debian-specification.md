@@ -133,14 +133,14 @@ are preserved rather than renumbered:
 - **2 · TUN — delivered out of order (verified).** The raw IPv4 TUN ↔ UDP
   forwarding loop (`vpn-engine`, PR #4) was implemented and lab-verified
   ahead of milestone 1: ping works both ways between virtual IPs on Debian
-  12 and 13, with packet captures on the expected interfaces. Within the
-  milestone, IPv4 forwarding, NAT, TCP MSS clamping, split/full-tunnel
-  selection, route restoration, and the HTTP-through-the-node check remain
-  deferred to the full-tunnel phase (recorded in `.agc/IMPLEMENTATION.md`).
+  12 and 13, with packet captures on the expected interfaces. The M2 scope
+  was point-to-point forwarding. M4 subsequently verified IPv4 forwarding
+  to an isolated HTTP service and M5 verified transient TUN route cleanup.
+  General NAT, TCP MSS clamping and full-tunnel routing remain deferred.
 - **1 · Telemetry — delivered (PR #6, merged into `main`).** The engine
   counts datagrams and answers `GetMetrics` on a Unix socket, the Go
   agent fetches them with a deadline, and the C# control plane records
-  loopback-only heartbeats; the local gate observes the 5-byte
+  loopback-only heartbeats. The privileged telemetry demo observes the 5-byte
   increment, the outage, and the recovery.
 - **0 · Foundation — delivered.** The monorepo layout is established,
   toolchain versions are pinned (`rust-toolchain.toml`, `global.json`,
@@ -152,11 +152,10 @@ are preserved rather than renumbered:
   [#12](https://github.com/RondineleG/HiKablue/pull/12) and
   [#13](https://github.com/RondineleG/HiKablue/pull/13): contracts, lab CA,
   PostgreSQL/EF Core, IPAM, sessions/outbox, SPIFFE mTLS `NodeChannel`,
-  dispatcher/reaper, and the Go orchestration library. Wiring that library
-  into the metrics-fetcher binary, applying commands to the Rust backend,
-  retiring the HTTP heartbeat and the cross-process gRPC lab remain
-  explicitly deferred to milestone 4; the full milestone-3 demonstration
-  is not yet an observed end-to-end result.
+  dispatcher/reaper, and the Go orchestration library. M4 wired that library
+  into the agent, applied commands to the Rust backend and validated the
+  cross-process gRPC flow. The loopback HTTP heartbeat remains available
+  for the standalone M1 exercise.
 - **4 · End-to-end session — delivered and validated locally.** The merged
   milestone-4 correction restored the full `tests/checks.sh --lab` gate:
   two-client HTTP connectivity, revocation without interrupting the other

@@ -67,8 +67,10 @@ esse destino e restaura as units systemd da release anterior. Confira o ambiente
 A prova offline é [`tests/deploy/install-rollback.test.sh`](../../tests/deploy/install-rollback.test.sh).
 Ela usa uma raiz temporária, comprova idempotência, preserva configuração do
 operador, verifica permissões legíveis pelos serviços sob umask restritiva,
-atualiza `v1`→`v2`, reverte e rejeita release ausente. Não cria
-usuários nem toca rotas, firewall ou serviços do host.
+atualiza de `v1` para `v2` e reverte. Ela verifica que uma unit ausente ou um
+diretório no destino de uma unit preserva a release ativa e as units
+instaladas. O teste roda na raiz temporária sem usar usuários, rotas, regras
+de firewall ou serviços do host.
 
 ## systemd como supervisor
 

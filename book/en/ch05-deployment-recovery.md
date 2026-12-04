@@ -67,9 +67,10 @@ to that target and restores its systemd units. Check the live environment and cr
 The offline proof is [`tests/deploy/install-rollback.test.sh`](../../tests/deploy/install-rollback.test.sh).
 It uses a temporary root, proves reinstall idempotence, proves operator
 configuration is preserved, proves service-readable permissions under a
-restrictive umask, upgrades from `v1` to `v2`, rolls back, and
-rejects a missing release. It creates no users and touches no host routes,
-firewall rules, or services.
+restrictive umask, and upgrades from `v1` to `v2` and back. It checks that a
+missing unit or a directory at a unit destination leaves the active release
+and installed units in place. It uses no host users, routes, firewall rules
+or services.
 
 ## systemd as the supervisor
 

@@ -175,6 +175,10 @@ O script passa `--key` fixo de laboratório e índices complementares nas
 duas pontas; `tests/lab/telemetry-demo.sh` continua em claro, provando
 retrocompatibilidade.
 
+No [laboratório de sessões](../../tests/lab/session-e2e.md), o serviço HTTP
+precisa responder no próprio namespace antes de cada cliente testar o túnel
+pelo nó de saída.
+
 ## O que foi verificado
 
 **Base histórica (`r0`, [PR #14](https://github.com/RondineleG/HiKablue/pull/14)).**
@@ -370,8 +374,6 @@ pub fn activate(&self, lab_session_id: Option<u32>, key_epoch: u64) -> Result<u6
   para disparar `NonceExhaustionNeedsRekey`.
 - **Zeroizing** — wrapper que sobrescreve a memória com zeros ao sair
   de escopo, pra chave não sobrar na RAM.
-
-No laboratório de sessões, o serviço HTTP precisa responder no próprio namespace antes que os clientes testem o túnel. Depois, cada cliente verifica a resposta pelo nó de saída.
 
 ## Exercício — preveja o wire antes de olhar
 

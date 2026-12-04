@@ -48,11 +48,17 @@ for unit in "${units[@]}"; do
         echo "previous release is missing systemd unit: $unit" >&2
         exit 1
     fi
+    destination="$systemd_dir/$unit"
+    if [ -d "$destination" ] && [ ! -L "$destination" ]; then
+        echo "systemd unit destination is a directory: $destination" >&2
+        exit 1
+    fi
     install -m 0644 "$source" "$staged_units/$unit"
 done
 
 new_link="$base/.rollback.$$"
 ln -sfn "$previous_target" "$new_link"
+trap 'rm -rf -- "$staged_units"; rm -f -- "$new_link"' EXIT
 for unit in "${units[@]}"; do
     mv -T -- "$staged_units/$unit" "$systemd_dir/$unit"
 done

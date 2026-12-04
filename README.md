@@ -50,8 +50,8 @@ Keep this table current: every milestone change set updates the status and links
 | 1 | **Telemetry** — metrics socket, Go fetcher, C# heartbeat registry | **Delivered** — [PR #6](https://github.com/RondineleG/HiKablue/pull/6); hardened in [PR #8](https://github.com/RondineleG/HiKablue/pull/8) (registry snapshots, heartbeat token auth, payload limits, node expiry, coverage-gate self-tests) |
 | 2 | Raw TUN ↔ UDP tunnel | **Delivered** in [PR #4](https://github.com/RondineleG/HiKablue/pull/4) — ping verified both ways on Debian 12/13 (delivered out of order, ahead of milestone 1) |
 | 3 | Control plane — PostgreSQL, IPAM, session states, outbox and mTLS `NodeChannel` | **Components delivered** in [PR #11](https://github.com/RondineleG/HiKablue/pull/11), [PR #12](https://github.com/RondineleG/HiKablue/pull/12) and [PR #13](https://github.com/RondineleG/HiKablue/pull/13). M4 integrated them with the running Go agent and Rust engine. |
-| 4 | End-to-end session — encrypted Rust backend, peer lifecycle, local expiration and reconciliation | **Validated in the lab** — [PR #14](https://github.com/RondineleG/HiKablue/pull/14) added the protected dataplane. The [session lab](tests/lab/session-e2e.md) verifies two-client HTTP, loss of gRPC, expiry and lease release after confirmation. |
-| 5 | Debian deployment, restart recovery, backups and route rollback | **Validated in the lab** — [PR #26](https://github.com/RondineleG/HiKablue/pull/26) completes recovery of the same session after backend restart and database restore. The [Debian runbook](deploy/debian/README.md) covers versioned releases, encrypted systemd credentials and rollback. |
+| 4 | End-to-end session — encrypted Rust backend, peer lifecycle, local expiration and reconciliation | **Validated in the lab** — [PR #14](https://github.com/RondineleG/HiKablue/pull/14) added the protected dataplane and [PR #21](https://github.com/RondineleG/HiKablue/pull/21) integrated it. The [session lab](tests/lab/session-e2e.md) verifies two-client HTTP, loss of gRPC, expiry and lease release after confirmation. |
+| 5 | Debian deployment, restart recovery, backups and route rollback | **Recovery validated in the lab** — [PR #26](https://github.com/RondineleG/HiKablue/pull/26) completes recovery of the same session after backend restart and database restore. The [Debian runbook](deploy/debian/README.md) covers versioned releases, encrypted systemd credentials and rollback. The upgrade and rollback test uses a temporary installation root. |
 | 6 | WireGuard — agent backend + client configuration, split tunneling | Pending |
 
 The M2 point-to-point test verifies virtual-IP ping. The M4/M5 lab adds IPv4
@@ -98,6 +98,7 @@ The living ebook ships in **English, Spanish, and Brazilian Portuguese**, update
 | 2 — Telemetry loop | [read](book/en/ch02-telemetry-loop.md) | [leer](book/es/ch02-telemetry-loop.md) | [ler](book/pt-BR/ch02-telemetry-loop.md) |
 | 3 — Control plane | [read](book/en/ch03-control-plane.md) | [leer](book/es/ch03-control-plane.md) | [ler](book/pt-BR/ch03-control-plane.md) |
 | 4 — Data-plane crypto | [read](book/en/ch04-data-plane-crypto.md) | [leer](book/es/ch04-data-plane-crypto.md) | [ler](book/pt-BR/ch04-data-plane-crypto.md) |
+| 5 — Deployment and recovery | [read](book/en/ch05-deployment-recovery.md) | [leer](book/es/ch05-deployment-recovery.md) | [ler](book/pt-BR/ch05-deployment-recovery.md) |
 
 ## Project documents
 

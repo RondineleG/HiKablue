@@ -68,8 +68,10 @@ queda en `/opt/hikablue/previous`. `deploy/debian/rollback.sh` devuelve
 La prueba offline es [`tests/deploy/install-rollback.test.sh`](../../tests/deploy/install-rollback.test.sh).
 Usa una raíz temporal, demuestra idempotencia, conserva configuración del
 operador, comprueba permisos legibles por los servicios con una umask
-restrictiva, actualiza `v1`→`v2`, revierte y rechaza una release ausente. No
-crea usuarios ni toca rutas, firewall o servicios del host.
+restrictiva, actualiza de `v1` a `v2` y revierte. Comprueba que una unidad
+ausente o un directorio en el destino de una unidad deja intactas la versión
+activa y las unidades instaladas. La prueba se ejecuta dentro de la raíz
+temporal sin usar usuarios, rutas, reglas de firewall ni servicios del host.
 
 ## systemd como supervisor
 

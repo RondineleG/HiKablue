@@ -90,6 +90,22 @@ for unit in "$r2"/systemd/*.service; do
 done
 mv "$tmp/removed.service" "$previous_unit"
 
+installed_unit="$systemd_dir/hikablue-control.service"
+mv "$installed_unit" "$tmp/installed.service"
+mkdir "$installed_unit"
+if bash "$repo_root/deploy/debian/rollback.sh" --root "$root" --no-systemctl >/dev/null 2>&1; then
+    echo "FAIL: rollback accepted a directory at the installed unit path" >&2
+    exit 1
+fi
+assert_link "$root/opt/hikablue/current" releases/v2
+assert_link "$root/opt/hikablue/previous" releases/v1
+[ -d "$installed_unit" ]
+rmdir "$installed_unit"
+mv "$tmp/installed.service" "$installed_unit"
+for unit in "$r2"/systemd/*.service; do
+    cmp "$unit" "$systemd_dir/${unit##*/}"
+done
+
 bash "$repo_root/deploy/debian/rollback.sh" --root "$root" --no-systemctl >/dev/null
 assert_link "$root/opt/hikablue/current" releases/v1
 assert_link "$root/opt/hikablue/previous" releases/v2

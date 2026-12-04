@@ -1117,8 +1117,16 @@ mod tests {
         remote.send_to(&vec![0u8; 2100], bind_addr).await.unwrap();
         assert!(peer.recv(&mut tb).is_err(), "dropped packet reached TUN");
 
-        // TUN garbage never reaches the remote either (counts as dropped).
+        // Wait for the valid packet queued after the garbage so the engine
+        // processes both TUN reads before SIGTERM can stop the loop.
         peer.send(b"garbage").unwrap();
+        let after_drop = ipv4_packet(LOCAL_VIP, OTHER_VIP, b"after drop");
+        peer.send(&after_drop).unwrap();
+        let (n, _) = tokio::time::timeout(Duration::from_secs(2), remote.recv_from(&mut rb))
+            .await
+            .expect("remote did not receive a valid packet after the drop")
+            .unwrap();
+        assert_eq!(&rb[..n], after_drop.as_slice());
 
         test_sigterm();
         engine.await.unwrap().unwrap();
