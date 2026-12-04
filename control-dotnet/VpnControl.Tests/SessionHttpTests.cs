@@ -181,6 +181,19 @@ public sealed class SessionHttpTests : IAsyncLifetime
         Assert.Equal(["alice", "bob"], sessions.Select(s => s.OwnerSubject).ToArray());
         Assert.StartsWith("10.77.10.", sessions[0].VirtualIp!.ToString());
         Assert.StartsWith("10.77.20.", sessions[1].VirtualIp!.ToString());
+
+        using var body = JsonDocument.Parse(await first.Content.ReadAsStringAsync());
+        var sessionToken = body.RootElement.GetProperty("data").GetProperty("sessionToken").GetString();
+        using var spoofedRead = Req(HttpMethod.Get, $"/v1/sessions/{sessions[0].SessionId}",
+            subject: "alice", sessionToken: sessionToken);
+        spoofedRead.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token("bob"));
+        using var hidden = await client.SendAsync(spoofedRead);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        using var ownerRead = Req(HttpMethod.Get, $"/v1/sessions/{sessions[0].SessionId}",
+            subject: "ignored", sessionToken: sessionToken);
+        ownerRead.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token("alice"));
+        using var visible = await client.SendAsync(ownerRead);
+        Assert.Equal(HttpStatusCode.OK, visible.StatusCode);
     }
 
     [Fact]

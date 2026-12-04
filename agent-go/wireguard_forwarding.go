@@ -51,7 +51,7 @@ func wireGuardRules(table, owner, tunnel, egress string, pool netip.Prefix, mss 
 		"add rule " + chain + " " + toTunnel + " ct state { established, related } " + clamp,
 		"add rule " + chain + " " + fromTunnel + " ct state { new, established, related } accept",
 		"add rule " + chain + " " + toTunnel + " ct state { established, related } accept",
-		fmt.Sprintf("add rule %s iifname %q drop", chain, tunnel),
+		fmt.Sprintf("add rule %s iifname %q counter drop", chain, tunnel),
 		fmt.Sprintf("add rule %s oifname %q drop", chain, tunnel),
 		"add chain ip " + table + " postrouting { type nat hook postrouting priority srcnat; policy accept; }",
 		"add rule ip " + table + " postrouting " + fromTunnel + " masquerade",

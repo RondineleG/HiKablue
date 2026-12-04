@@ -202,8 +202,11 @@ verify_release() {
     echo "$action $version: services ready, admin list authorized, HTTP passed, session revoked"
     systemctl stop "${units[@]}"
     if [ "$wireguard" -eq 1 ]; then
-        ! ip link show dev hk-vm-wg >/dev/null 2>&1
-        ! nft list tables | grep -q 'table ip hk_wg_'
+        if ip link show dev hk-vm-wg >/dev/null 2>&1 ||
+            nft list tables | grep -F 'table ip hk_wg_'; then
+            echo "WireGuard interface or its firewall survived shutdown" >&2
+            return 1
+        fi
     fi
     [ -z "$(ip -4 route show dev tun0 2>/dev/null || true)" ]
     if ip link show dev tun0 >/dev/null 2>&1; then

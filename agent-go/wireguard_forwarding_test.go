@@ -63,7 +63,7 @@ func TestWireGuardForwardingReclaimsOwnedTableAndRestrictsRules(t *testing.T) {
 	for _, rule := range []string{
 		`iifname "hkwg0" oifname "egress0" ip saddr 10.80.1.0/24 masquerade`,
 		`iifname "egress0" oifname "hkwg0" ip daddr 10.80.1.0/24 ct state { established, related } accept`,
-		`iifname "hkwg0" drop`,
+		`iifname "hkwg0" counter drop`,
 		`oifname "hkwg0" drop`,
 	} {
 		if !strings.Contains(device.rules, rule) {

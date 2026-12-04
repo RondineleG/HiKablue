@@ -26,6 +26,7 @@ internal static class SessionIdentity
             options.RequireHttpsMetadata = true;
             options.MapInboundClaims = false;
             options.IncludeErrorDetails = false;
+            options.SaveToken = false;
             options.TokenValidationParameters = new TokenValidationParameters
             {
                 ValidateIssuer = true,

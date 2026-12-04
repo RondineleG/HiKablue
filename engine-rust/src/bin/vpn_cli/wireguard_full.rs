@@ -49,6 +49,8 @@ impl Profile {
     }
 }
 
+// coverage: lab-only begin — touches kernel policy tables and per-link systemd
+// DNS. The isolated --wireguard-full scenario exercises these operations.
 #[derive(Deserialize)]
 struct Rule {
     priority: u32,
@@ -319,6 +321,8 @@ pub(super) fn restore(ownership: &Ownership, alias: &str, profile: &Profile) -> 
     )?;
     Ok(())
 }
+
+// coverage: lab-only end
 
 #[cfg(test)]
 mod tests {

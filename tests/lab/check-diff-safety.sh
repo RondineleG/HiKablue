@@ -44,7 +44,7 @@ while IFS= read -r file; do
     [ -z "$file" ] && continue
     scan="$sec_patterns"
     case "$file" in
-        deploy/debian/*|tests/lab/*|book/*|*.md|\
+        deploy/debian/*|tests/lab/*|tests/deploy/systemd-upgrade.test.sh|book/*|*.md|\
         agent-go/wireguard_forwarding.go|agent-go/wireguard_forwarding_test.go|\
         engine-rust/src/bin/vpn_cli/wireguard_full.rs) ;; # secrets only
         *) scan="$sec_patterns|$net_patterns" ;;

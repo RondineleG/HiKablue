@@ -360,6 +360,11 @@ async fn prepare_wireguard(args: &Args) -> Result<Option<WireGuardClient>> {
         let SocketAddr::V4(endpoint) = args.remote else {
             bail!("WireGuard full tunneling requires an IPv4 UDP endpoint");
         };
+        if dns == *endpoint.ip() || dns == *control.ip() {
+            bail!(
+                "the full-tunnel resolver must use an address distinct from the underlay endpoints"
+            );
+        }
         Some(wireguard::FullProfile {
             dns,
             endpoint,
@@ -1776,5 +1781,38 @@ mod tests {
         assert!(validate_args(&args).is_err());
         args.remote = "10.80.1.100:51820".parse().unwrap();
         assert!(validate_args(&args).is_err());
+    }
+
+    #[test]
+    fn full_tunnel_requires_dns_and_an_in_namespace_probe() {
+        let mut args = test_args();
+        args.wireguard_full = true;
+        assert!(validate_args(&args).is_err());
+        args.wireguard_dns = Some("10.80.1.53".parse().unwrap());
+        args.wireguard_probe = Some("10.80.1.100:8080".parse().unwrap());
+        validate_args(&args).unwrap();
+        args.netns = Some("another-namespace".into());
+        assert!(validate_args(&args).is_err());
+        args.netns = None;
+        args.wireguard_dns = Some(Ipv4Addr::LOCALHOST);
+        assert!(validate_args(&args).is_err());
+    }
+
+    #[test]
+    fn reads_bearer_from_an_owner_only_file_and_redacts_header() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("vpn-cli-bearer-{}", Uuid::new_v4()));
+        let _cleanup = DirectoryCleanup(Some(dir.clone()));
+        create_private_directory(&dir).unwrap();
+        let path = dir.join("fixture");
+        write_private_new_file(&path, b"test.identity.signature\n").unwrap();
+        let value = read_access_token(&path).unwrap();
+        assert_eq!(value, "Bearer test.identity.signature");
+        assert!(value.is_sensitive());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(read_access_token(&path).is_err());
+        let symlink = dir.join("another-path");
+        std::os::unix::fs::symlink(&path, &symlink).unwrap();
+        assert!(read_access_token(&symlink).is_err());
     }
 }

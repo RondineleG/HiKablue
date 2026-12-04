@@ -155,6 +155,19 @@ full_verify() {
         fail "WireGuard default route is missing"
     wait_for 10 grep -Fq ' connected' "$RUN_DIR/client-a-cli.log" ||
         fail "vpn-cli did not prove tunnel connectivity"
+    full_run_background peer-http ip netns exec "$NS_B" python3 -m http.server 8083 \
+        --bind "$B_IP" --directory "$RUN_DIR/www"
+    wait_for 5 lab_as_root ip netns exec "$NS_B" curl --noproxy '*' -fsS "http://$B_IP:8083/" ||
+        fail "the synthetic peer listener did not start"
+    if lab_as_root ip netns exec "$NS_A" curl --noproxy '*' --max-time 2 -fsS \
+        "http://$B_IP:8083/" >/dev/null 2>&1; then
+        fail "traffic between WireGuard clients escaped the node firewall"
+    fi
+    lab_as_root ip netns exec "$NS_EXIT" nft -j list ruleset |
+        jq -e '[.nftables[] | .rule? // empty | select(.table | startswith("hk_wg_")) |
+            select(any(.expr[]; has("drop"))) | .expr[] | .counter? // empty | .packets] |
+            any(. > 0)' >/dev/null || fail "the peer probe did not hit the node firewall"
+    echo "  OBSERVED: WireGuard traffic between clients hit the node drop rule"
     echo "  OBSERVED: default routing, original control/UDP paths, DNS in tunnel, underlay DNS and IPv6 blocked"
 }
 
@@ -175,9 +188,10 @@ full_verify_mtu() {
     lab_as_root ip netns exec "$NS_A" iperf3 --client 10.80.1.100 --bytes 4M --bidir --json \
         --connect-timeout 2000 >"$RUN_DIR/full-iperf.json" || fail "bidirectional TCP transfer failed with ICMP filtered"
     jq -e '(.end.sum_sent.bytes >= 4194304) and (.end.sum_received_bidir_reverse.bytes >= 4194304)' \
-        "$RUN_DIR/full-iperf.json" || fail "the complete TCP payload did not arrive in each direction"
+        "$RUN_DIR/full-iperf.json" >/dev/null || fail "the complete TCP payload did not arrive in each direction"
     lab_as_root ip netns exec "$NS_EXIT" nft -j list ruleset |
         jq -e '[.nftables[] | .rule? // empty | select(.table | startswith("hk_wg_")) |
+            select(any(.expr[]; has("mangle"))) |
             .expr[] | .counter? // empty | .packets] | length == 2 and all(. > 0)' >/dev/null ||
         fail "the node did not clamp MSS in both forwarding directions"
     lab_as_root ip -n "$NS_A" link set tun0 mtu 1400

@@ -57,9 +57,10 @@ Keep this table current: every milestone change set updates the status and links
 The M2 point-to-point test verifies virtual-IP ping. The M4/M5 lab adds IPv4
 forwarding and an isolated HTTP service through the exit node.
 
-The packaged release upgrade and rollback were verified on an isolated
-Debian 13 VM with systemd. General NAT, MSS clamping, DNS, IPv6, and
-full-tunnel routing have separate acceptance work. [Debian runbook](deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd) · [Remaining work](vpn-debian-specification.md#remaining-work)
+The packaged TUN release upgrade and rollback were verified on an isolated
+Debian 13 VM with systemd. The WireGuard full-tunnel laboratory verifies
+default routing, DNS, outbound IPv6 blocking, NAT, packet sizing, and
+recovery. [Debian runbook](deploy/debian/README.md#wireguard-systemd-profile) · [Remaining work](vpn-debian-specification.md#remaining-work)
 
 ## Validate locally
 
