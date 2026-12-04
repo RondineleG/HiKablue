@@ -61,8 +61,8 @@ VpnControl__NodePools__exit_west=10.80.2.0/24
 Use `vpn-cli login` with an identity provider that supports device authorization
 and refresh grants. Supply `--oidc-token-file` to the session command to use
 the cached login and renew the bearer. `--access-token-file` also accepts a
-token issued externally. The API uses the validated token's `sub` claim as session owner and continues to
-require the session capability for owner reads and revocations. The
+token issued externally. The API uses the validated token's `sub` claim as
+session owner and requires the session capability for owner reads and revocations. The
 authenticated profile accepts WireGuard sessions only. Node certificates
 still authenticate gRPC registration.
 

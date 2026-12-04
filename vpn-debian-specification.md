@@ -292,7 +292,7 @@ provides configuration and reproduction commands.
 
 | Requirement | Implementation | Verification |
 |---|---|---|
-| Browser-assisted CLI login and refresh | [OAuth device flow and credential store](engine-rust/src/bin/vpn_cli/oauth.rs) | Loopback issuer exercises login, refresh-token rotation, expired credentials, HTTP 401 replay, and the unchanged session capability |
+| Browser-assisted CLI login and refresh | [OAuth device flow and credential store](engine-rust/src/bin/vpn_cli/oauth.rs) | The Rust HTTPS fixture covers HTTP 401 replay. [`--wireguard-oidc`](tests/lab/wireguard-oidc.sh) verifies signed bearer renewal against the live API and HTTP through the same session after the original bearer expires |
 | Restart and revoke the prior grant | [Client unit](deploy/debian/systemd/hikablue-client.service) and [session manager](engine-rust/src/bin/vpn-cli.rs) | Rust test replays interrupted creation and waits for release. The [Debian VM procedure](tests/deploy/systemd-upgrade.test.sh) kills the actual unit's process and checks restart, release, HTTP, and shutdown |
 | Operations inventory and owner quota | [Dashboard endpoint](control-dotnet/VpnControl/Endpoints/V1/Admin/OperationsEndpoint.cs) and [session allocator](control-dotnet/VpnControl/Services/SessionService.cs) | [HTTP authorization test](control-dotnet/VpnControl.Tests/SessionHttpTests.cs) and [cross-node quota test](control-dotnet/VpnControl.Tests/SessionServiceTests.cs) |
 | Roaming and performance | [Client peer configuration](engine-rust/src/bin/vpn_cli/wireguard.rs) | [Full-tunnel lab](tests/lab/wireguard-full.sh) changes the client's IPv4 underlay and verifies the session, address, DNS, HTTP recovery time, and bidirectional TCP receiver rates |

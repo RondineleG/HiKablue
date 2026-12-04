@@ -85,14 +85,17 @@ el [procedimiento de Debian](../../deploy/debian/README.md#issue-and-rotate-tls-
 ```bash
 cargo test --manifest-path engine-rust/Cargo.toml --bin vpn-cli oauth::tests
 bash tests/deploy/operator-certificates.test.sh
+tests/lab/session-e2e.sh --wireguard-oidc
 HIKABLUE_MIN_TCP_MBIT=5 HIKABLUE_MAX_ROAM_MS=15000 tests/lab/session-e2e.sh --wireguard-full
 ```
 
 La prueba OAuth renueva el token tras un HTTP 401 y reutiliza la credencial de
-la misma sesión. En el laboratorio aislado, WireGuard cambió de subred IPv4,
+la misma sesión. Con un emisor sintético que firma los tokens y la API activa,
+HTTP siguió pasando por la misma sesión VPN tras vencer el bearer inicial.
+En el laboratorio aislado, WireGuard cambió de subred IPv4,
 recuperó HTTP en 86 ms y alcanzó 33,5 Mbit/s en cada receptor TCP. La sesión,
-la IP y la política de DNS se conservaron. Un contenedor PostgreSQL 16 con TLS
-en loopback recibió una escritura posterior a la copia base. La prueba de
+la IP y la política de DNS se conservaron. En contenedores PostgreSQL 16 y 17,
+la réplica recibió por TLS en loopback una escritura posterior a la copia base. La prueba de
 emisión verificó la cadena, los nombres autorizados y la renovación de la
 misma identidad de nodo.
 

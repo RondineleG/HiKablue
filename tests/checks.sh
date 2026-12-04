@@ -168,6 +168,8 @@ if [ "$run_lab" -eq 1 ]; then
         tests/lab/session-e2e.sh --wireguard
     run_step "lab integration: WireGuard full-tunnel routing and recovery" \
         tests/lab/session-e2e.sh --wireguard-full
+    run_step "lab integration: signed device login and WireGuard bearer renewal" \
+        tests/lab/session-e2e.sh --wireguard-oidc
     run_step "lab integration: session resource ownership regressions (sudo)" \
         sudo tests/lab/session-e2e-safety.test.sh
 else

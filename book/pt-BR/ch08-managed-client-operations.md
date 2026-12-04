@@ -84,14 +84,17 @@ para a mesma identidade e provisione uma nova versão criptografada. Veja o
 ```bash
 cargo test --manifest-path engine-rust/Cargo.toml --bin vpn-cli oauth::tests
 bash tests/deploy/operator-certificates.test.sh
+tests/lab/session-e2e.sh --wireguard-oidc
 HIKABLUE_MIN_TCP_MBIT=5 HIKABLUE_MAX_ROAM_MS=15000 tests/lab/session-e2e.sh --wireguard-full
 ```
 
 O teste OAuth renova o token após um HTTP 401 e reutiliza a credencial da
-mesma sessão. No laboratório isolado, o WireGuard trocou de sub-rede IPv4,
+mesma sessão. Com um emissor sintético que assina os tokens e a API em execução,
+o HTTP continuou pela mesma sessão VPN depois que o bearer original expirou.
+No laboratório isolado, o WireGuard trocou de sub-rede IPv4,
 recuperou HTTP em 86 ms e mediu 33,5 Mbit/s em cada receptor TCP. A sessão,
-o IP e a política de DNS foram preservados. Um contêiner PostgreSQL 16 com TLS
-em loopback recebeu uma escrita feita depois da criação da réplica. O teste de
+o IP e a política de DNS foram preservados. Em contêineres PostgreSQL 16 e 17,
+a réplica recebeu por TLS em loopback uma escrita feita depois do backup inicial. O teste de
 emissão verificou a cadeia, os nomes autorizados e a renovação da mesma
 identidade de nó.
 

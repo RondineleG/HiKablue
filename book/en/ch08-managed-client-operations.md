@@ -84,14 +84,17 @@ a new encrypted credential version. See the [Debian runbook](../../deploy/debian
 ```bash
 cargo test --manifest-path engine-rust/Cargo.toml --bin vpn-cli oauth::tests
 bash tests/deploy/operator-certificates.test.sh
+tests/lab/session-e2e.sh --wireguard-oidc
 HIKABLUE_MIN_TCP_MBIT=5 HIKABLUE_MAX_ROAM_MS=15000 tests/lab/session-e2e.sh --wireguard-full
 ```
 
 The OAuth fixture renews a token after HTTP 401 and reuses the same session
-capability. The isolated WireGuard exercise switched IPv4 subnets, recovered
+capability. With a synthetic signing issuer and the live control API, HTTP
+continued through the same VPN session after the original bearer expired.
+The isolated WireGuard exercise switched IPv4 subnets, recovered
 HTTP in 86 ms, and measured 33.5 Mbit/s at each TCP receiver. The session, IP,
-and DNS policy survived. A PostgreSQL 16 container with loopback TLS received
-a write made after seeding the standby. The signing test verified the chain,
+and DNS policy survived. PostgreSQL 16 and 17 containers with loopback TLS
+received a write made after seeding the standby. The signing test verified the chain,
 approved names, and renewal under the same node identity.
 
 In the Debian 13 VM, the packaged client restarted after `SIGKILL`. The old

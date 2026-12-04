@@ -582,10 +582,14 @@ service. Verify node registration and an authenticated TLS request after rotatio
 ```bash
 cargo test --manifest-path engine-rust/Cargo.toml --bin vpn-cli oauth::tests
 bash tests/deploy/operator-certificates.test.sh
+tests/lab/session-e2e.sh --wireguard-oidc
 HIKABLUE_MIN_TCP_MBIT=5 HIKABLUE_MAX_ROAM_MS=15000 tests/lab/session-e2e.sh --wireguard-full
 ```
 
-Run the network exercise in the isolated lab. It switches one client's
+Run both network exercises in the isolated lab. The OIDC scenario uses a
+synthetic signing issuer and the live control API. It checks that bearer
+renewal preserves the session and HTTP connectivity past the original token's
+expiry. The full-tunnel scenario switches one client's
 underlay subnet and measures HTTP recovery with the same VPN session while the
 other client stays connected. It reports TCP receiver throughput in each
 direction. The defaults are lab targets. Set deployment targets using the
