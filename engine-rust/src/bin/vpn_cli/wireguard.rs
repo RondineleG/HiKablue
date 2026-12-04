@@ -2,6 +2,7 @@ use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Deserialize;
 use std::{
+    ffi::OsStr,
     fmt,
     io::Write,
     net::{Ipv4Addr, SocketAddr},
@@ -72,8 +73,12 @@ fn valid_public_key(key: &str) -> bool {
 
 impl KeyPair {
     pub(super) fn generate() -> Result<Self> {
-        let private = Zeroizing::new(run(Command::new("wg").arg("genkey"), None)?);
-        let public = run(Command::new("wg").arg("pubkey"), Some(&private))?;
+        Self::generate_using(OsStr::new("wg"))
+    }
+
+    fn generate_using(program: &OsStr) -> Result<Self> {
+        let private = Zeroizing::new(run(Command::new(program).arg("genkey"), None)?);
+        let public = run(Command::new(program).arg("pubkey"), Some(&private))?;
         let public = String::from_utf8(public)?.trim().to_owned();
         if !valid_public_key(&public) {
             bail!("wg pubkey returned invalid key material");
@@ -160,9 +165,20 @@ impl Link {
             alias: format!("hikablue-wireguard-client:{}", Uuid::new_v4()),
             installed: false,
         };
-        run(link.command("ip").args(["link", "add", "dev", name, "type", "wireguard"]), None)?;
-        if let Err(error) = run(link.command("ip").args(["link", "set", "dev", name, "alias", &link.alias]), None) {
-            let _ = run(link.command("ip").args(["link", "delete", "dev", name]), None);
+        run(
+            link.command("ip")
+                .args(["link", "add", "dev", name, "type", "wireguard"]),
+            None,
+        )?;
+        if let Err(error) = run(
+            link.command("ip")
+                .args(["link", "set", "dev", name, "alias", &link.alias]),
+            None,
+        ) {
+            let _ = run(
+                link.command("ip").args(["link", "delete", "dev", name]),
+                None,
+            );
             return Err(error);
         }
         link.installed = true;
@@ -281,5 +297,30 @@ mod tests {
         assert!(validate_peer(&peer, "192.168.50.2:51820".parse().unwrap()).is_err());
         peer.public_key = STANDARD.encode([0u8; 32]);
         assert!(validate_peer(&peer, peer.endpoint).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn key_generation_pipes_the_private_key_and_checks_the_public_key() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = std::env::temp_dir().join(format!("hikablue-key-test-{}", Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let _cleanup = super::super::DirectoryCleanup::new(directory.clone());
+        let tool = directory.join("fixture-wg");
+        let public_key = STANDARD.encode([2u8; 32]);
+        let write_fixture = |result: &str| {
+            std::fs::write(&tool, format!(
+                "#!/bin/sh\ncase \"$1\" in\ngenkey) printf 'private-fixture\\n';;\npubkey) read -r input; [ \"$input\" = private-fixture ] || exit 1; printf '%s\\n' '{result}';;\n*) exit 1;;\nesac\n"
+            )).unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        write_fixture(&public_key);
+        let pair = KeyPair::generate_using(tool.as_os_str()).unwrap();
+        assert_eq!(pair.public, public_key);
+        assert_eq!(pair.private.as_slice(), b"private-fixture\n");
+        write_fixture("bad-public-key");
+        assert!(KeyPair::generate_using(tool.as_os_str()).is_err());
+        assert!(run(Command::new(&tool).arg("unsupported"), None).is_err());
+        assert!(KeyPair::generate_using(directory.join("missing").as_os_str()).is_err());
     }
 }

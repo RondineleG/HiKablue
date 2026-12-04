@@ -81,6 +81,14 @@ after database restore because it provisions fresh directional keys.
 
 Compute removals against the current applied set immediately before applying. Reject a snapshot if removals exceed 20% of current peers or if it would replace a nonempty set with an empty one. An exception requires authenticated, audited operator authorization bound to the node, backend instance, revision, and snapshot digest. A force flag bypasses only the deletion threshold, never validation. Serialize reconciliation per node and enforce the same guard for local `SyncPeers`. Reject and alert without issuing a success ACK. Explicit revocations and local expiration continue independently.
 
+The lab operator uses `X-Admin-Token` for the node list and to inspect a committed
+snapshot at `GET /v1/nodes/{nodeId}/snapshots/{commandId}`. The response shows
+the desired peers and the snapshot identity. Posting the inspected
+`backendInstanceId`, `revision`, `sha256`, and a `reason` to the same path
+with `/authorize` records approval on the outbox row as the authenticated
+lab administrator role. The dispatcher checks the approval against the
+exact snapshot and destination backend before setting the force flag.
+
 **Socket framing.** Handle one operation per connection in the MVP. Include a `request_id`, version, operation, and payload. The response echoes the ID and returns a status with either a result or an error code. Cap frames at 1 MiB, validate the length before allocating, and set read and write deadlines. Cap peers per node so the largest snapshot fits. Test fragmented reads, premature EOF, oversized frames, and unknown operations.
 
 **Persistence.** Start with `nodes`, `sessions`, `ip_leases`, and `outbox`. Reserve IPs under a uniqueness constraint on the address, consistent with the disjoint pools. Store the session, lease, and command in one transaction. If two transactions compete for the last IP, one reserves it and the other receives an unavailable response. Use a UUID for the API session and a separate numeric ID for the lab protocol, unique among active sessions on the node.
@@ -190,9 +198,16 @@ are preserved rather than renumbered:
   through the same client session as its key epoch went from 5 to 3.
   Abrupt termination removed the transient TUN and its connected route.
   Full-tunnel rollback and production-network validation remain deferred.
-- **6 — pending.** WireGuard follows deployment and recovery. The isolated
-  HTTP service already exercises IPv4 forwarding in the M4/M5 lab. General
-  NAT and full-tunnel routing remain separate work.
+- **6 · WireGuard split tunnel — validated in the isolated Debian 13 lab.**
+  An authenticated WireGuard node registers its public key and UDP endpoint.
+  `vpn-cli` generates the client keypair locally. The request carries
+  `transport=wireguard` and the client public key. Provisioning contains only
+  the public key, assigned IPv4 address, and session metadata. The Go agent
+  verifies the applied WireGuard peer before ACK. The active client installs
+  one explicitly requested private IPv4 route and preserves the underlay route.
+  `tests/lab/session-e2e.sh --wireguard` observed two handshakes, bidirectional
+  traffic, HTTP, and revocation of one client while the other remained connected.
+  [Chapter 6](book/en/ch06-wireguard-split-tunnel.md)
 
 ### First implementation session
 
@@ -232,23 +247,17 @@ and application connectivity were exercised separately in an isolated lab.
 
 ### Remaining work
 
-1. Verify the [packaged upgrade and rollback](deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd)
-   on an isolated Debian VM. Record the release versions, service
-   readiness, socket access, credential loading, and the HTTP result
-   after each switch. The earlier native systemd startup result predates
-   the current release rollback and recovery flow.
-2. Close the remaining lab acceptance gaps. The loopback-only
-   `GET /v1/nodes` still needs the admin authorization specified above.
-   The deletion guard is exercised today and normal snapshots set
-   `force=false`. The audited operator authorization for an override is
-   unimplemented. The session lab verifies two clients and supervises
-   client A with `vpn-cli` during recovery. A run with two independently
-   managed `vpn-cli` clients is still needed to satisfy the CLI criterion.
-3. For milestone 6, implement the [WireGuard backend and client configuration](#8-implementation-and-learning-roadmap).
-   Verify provisioning, forwarding, and revocation with two clients in a
-   private IPv4 split-tunnel lab. Verify that the private key stays on each
-   client. DNS, IPv6 policy, NAT, MSS clamping, and default-route behavior
-   need separate acceptance evidence for the full-tunnel profile.
+The [Debian VM procedure](deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd)
+verified the packaged service lifecycle, including service readiness, sockets,
+credential loading, HTTP through the tunnel, and cleanup. The node list
+requires administrator authorization, the snapshot override is audited,
+and the session lab includes `--two-cli` and `--wireguard` scenarios with
+two independently managed `vpn-cli` clients.
+
+The split-tunnel evidence comes from independent Linux network namespaces.
+Repeat the scenario on separate Debian hosts for host-to-host deployment
+acceptance. DNS, IPv6 policy, NAT, MSS clamping, and default-route
+behavior need separate acceptance evidence for the full-tunnel profile.
 
 ## References
 

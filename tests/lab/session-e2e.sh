@@ -580,6 +580,50 @@ b_monitor_counts() {
     FAIL_COUNT=$(grep -c '^fail$' "$RUN_DIR/b-continuous.log" || true)
 }
 
+wireguard_guard_reconciled() {
+    local command_id=$1
+    [ "$(psql_lab "select status from outbox where command_id='$command_id'")" = acked ]
+}
+
+verify_wireguard_override() {
+    local extra_ip=10.80.1.250 extra_key command_id path preview approval status
+    while [ "$extra_ip" = "$A_IP" ] || [ "$extra_ip" = "$B_IP" ]; do
+        extra_ip="10.80.1.$(( ${extra_ip##*.} + 1 ))"
+    done
+    extra_key=$(wg genkey | wg pubkey)
+    lab_as_root ip netns exec "$NS_EXIT" wg set hkwg0 peer "$extra_key" allowed-ips "$extra_ip/32"
+
+    # Reconnect the control stream while retaining the same kernel state.
+    # The desired snapshot omits the test peer, so removing one of three
+    # peers requires an explicit operator approval.
+    kill_user_pid "$CTRL_PID"
+    wait "$CTRL_PID" || true
+    start_control "$RUN_DIR/control-override.log"
+    local _
+    for _ in $(seq 100); do
+        command_id=$(psql_lab "select command_id from outbox where command_type='SyncState' and attempts > 0 and status in ('pending','sent') order by revision desc limit 1")
+        [ -n "$command_id" ] && break
+        sleep 0.1
+    done
+    [ -n "$command_id" ] || fail "no guarded snapshot reached the WireGuard agent"
+    path="$CTRL_URL/v1/nodes/exit-node/snapshots/$command_id"
+    preview=$(api -H "X-Admin-Token: $ADMIN_TOKEN" "$path") || fail "snapshot inspection failed"
+    [ "$(jq -r '.peers | length' <<<"$preview")" = 2 ] || fail "snapshot does not describe the desired sessions"
+    approval=$(jq -c '{backendInstanceId, revision, sha256, reason:"remove the synthetic drift peer"}' <<<"$preview")
+    status=$(curl --cacert "$RUN_DIR/pki/ca/ca.crt" -sS -o /dev/null -w '%{http_code}' \
+        -H 'Content-Type: application/json' -d "$approval" "$path/authorize")
+    [ "$status" = 401 ] || fail "snapshot override accepted missing administrator credentials"
+    lab_as_root ip netns exec "$NS_EXIT" wg show hkwg0 peers | grep -Fxq "$extra_key" ||
+        fail "deletion guard failed to preserve the peer before approval"
+    api -H "X-Admin-Token: $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+        -d "$approval" "$path/authorize" || fail "exact snapshot approval failed"
+    wait_for 50 wireguard_guard_reconciled "$command_id" || fail "approved snapshot was not acknowledged"
+    if lab_as_root ip netns exec "$NS_EXIT" wg show hkwg0 peers | grep -Fxq "$extra_key"; then
+        fail "approved snapshot did not remove the drift peer"
+    fi
+    echo "  OBSERVED: the deletion guard preserved the test peer until the exact snapshot was authorized"
+}
+
 log "direct-path probe before tunnel"
 if curl_client "$NS_A" >/dev/null; then
     fail "test service is reachable without the tunnel"
@@ -666,6 +710,7 @@ if [ "$MODE" = wireguard ]; then
         awk '$2 > 0 && $3 > 0 {count++} END {exit count != 2}' ||
         fail "the WireGuard node did not observe bidirectional traffic for each client"
     echo "  OBSERVED: two WireGuard handshakes and HTTP over split routes with public-key-only provisioning"
+    verify_wireguard_override
 fi
 
 if [ "$REKEY_A" = 1 ]; then
