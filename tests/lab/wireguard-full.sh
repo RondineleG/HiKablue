@@ -215,7 +215,8 @@ full_verify_roaming() {
     lab_as_root ip -n "$NS_A" -4 route replace default via 192.168.50.254 dev "$A_PEER_IF"
     lab_as_root ip -n "$NS_A" link del "$secondary"
     lab_as_root ip -n "$NS_EXIT" addr del 192.168.51.1/24 dev "$BR_IF"
-    wait_for 5 curl_client_fast "$NS_A" || fail "HTTP did not recover on the original underlay"
+    wait_for_tenths "$(( (HIKABLUE_MAX_ROAM_MS + 99) / 100 ))" curl_client_fast "$NS_A" ||
+        fail "HTTP did not recover on the original underlay"
     echo "  OBSERVED: roaming recovered HTTP in ${elapsed}ms (target <= ${HIKABLUE_MAX_ROAM_MS}ms) with the same session, lease, and DNS policy"
 }
 

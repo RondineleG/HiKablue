@@ -54,6 +54,9 @@ fi
 cleanup() {
     local result=$?
     if [ "$result" -ne 0 ]; then
+        for log in "$work"/client-*.log; do
+            [ ! -f "$log" ] || tail -25 "$log" >&2
+        done
         for service in "${units[@]}" 'postgresql@*.service'; do
             journalctl -u "$service" -n 15 --no-pager >&2 || true
         done
@@ -104,6 +107,7 @@ database_owned=1
 bash "$repo_root/deploy/debian/install.sh" --release "$first"
 printf 'ENGINE_BIND=192.168.57.1:51820\n' >> /etc/hikablue/engine.env
 printf 'NODE_ID=exit-node\n' >> /etc/hikablue/agent.env
+printf 'Logging__LogLevel__Microsoft=Warning\n' >> /etc/hikablue/control.env
 bash "$repo_root/tests/lab/gen-lab-pki.sh" init "$work/pki"
 if [ "$managed" -eq 1 ]; then
     mkdir -p "$work/pki/nodes/exit-node" "$work/pki/server"
@@ -242,23 +246,27 @@ managed_session_is_new() {
 }
 
 verify_managed_client() {
-    local old new pid
+    local action=$1 old new pid
     cmp /opt/hikablue/current/systemd/hikablue-client.service /etc/systemd/system/hikablue-client.service
     systemctl start hikablue-client.service
     wait_for probe
     old=$(managed_session_id)
     wait_for admin_session_state "$old" active
-    pid=$(systemctl show -p MainPID --value hikablue-client.service)
-    [ "$pid" -gt 1 ]
-    systemctl kill --kill-whom=main --signal=SIGKILL hikablue-client.service
-    wait_for managed_session_is_new "$old"
-    new=$(managed_session_id)
-    [ "$(systemctl show -p MainPID --value hikablue-client.service)" != "$pid" ]
-    [ "$(systemctl show -p NRestarts --value hikablue-client.service)" -ge 1 ]
-    [ "$(stat -c '%a %U' /var/lib/hikablue-client/managed-session-hkc0.json)" = '600 root' ]
-    wait_for admin_session_state "$old" revoked
-    [ "$(runuser -u postgres -- psql -d "$db" -Atc "SELECT count(*) FROM ip_leases WHERE session_id = '$old'")" = 0 ]
-    wait_for probe
+    new=$old
+    if [ "$action" = install ]; then
+        pid=$(systemctl show -p MainPID --value hikablue-client.service)
+        [ "$pid" -gt 1 ]
+        systemctl kill --kill-whom=main --signal=SIGKILL hikablue-client.service
+        wait_for managed_session_is_new "$old"
+        new=$(managed_session_id)
+        [ "$(systemctl show -p MainPID --value hikablue-client.service)" != "$pid" ]
+        [ "$(systemctl show -p NRestarts --value hikablue-client.service)" -ge 1 ]
+        [ "$(stat -c '%a %U' /var/lib/hikablue-client/managed-session-hkc0.json)" = '600 root' ]
+        wait_for admin_session_state "$old" revoked
+        [ "$(runuser -u postgres -- psql -d "$db" -Atc "SELECT count(*) FROM ip_leases WHERE session_id = '$old'")" = 0 ]
+        wait_for probe
+        echo 'managed client: systemd recovered from SIGKILL, released the old lease, and restored HTTP'
+    fi
     systemctl stop hikablue-client.service
     [ "$(systemctl show -p Result --value hikablue-client.service)" = success ]
     wait_for admin_session_state "$new" revoked
@@ -266,7 +274,7 @@ verify_managed_client() {
         echo 'managed client interface survived shutdown' >&2
         return 1
     fi
-    echo 'managed client: systemd recovered from SIGKILL, released the old lease, restored HTTP, and stopped cleanly'
+    echo "managed client: $action ended with a successful stop and removed the tunnel"
 }
 
 scheduled_backup() {
@@ -337,8 +345,31 @@ wait_for_client_info() {
     return 1
 }
 
+verify_standalone_client() {
+    local action=$1 session_id
+    shift
+    /opt/hikablue/current/bin/vpn-cli --control-url "$url" --node-id exit-node \
+        --subject "$action" --ca-cert "$work/pki/ca/ca.crt" --remote 192.168.57.1:51820 \
+        "$@" --netns "$ns" --state-dir "$work/client-$action" \
+        --session-info "$work/session-$action.json" > "$work/client-$action.log" 2>&1 &
+    manager=$!
+    wait_for_client_info "$action"
+    wait_for probe
+    session_id=$(jq -er '.sessionId' "$work/session-$action.json")
+    printf 'X-Subject: %s\nX-Session-Token: %s\n' "$action" \
+        "$(jq -er '.sessionToken' "$work/session-$action.json")" > "$work/client.headers"
+    kill -TERM "$manager"
+    wait "$manager"
+    manager=""
+    wait_for session_revoked
+    if ip -n "$ns" link show dev tun0 >/dev/null 2>&1; then
+        echo "client tunnel survived shutdown" >&2
+        return 1
+    fi
+}
+
 verify_release() {
-    local version=$1 action=$2 unit installed session_id
+    local version=$1 action=$2 unit installed
     local transport=(--peer 10.80.1.1)
     [ "$(readlink /opt/hikablue/current)" = "releases/$version" ]
     for unit in "${units[@]}"; do
@@ -367,32 +398,16 @@ verify_release() {
             --metrics-sock /run/hikablue-engine/engine.sock >/dev/null
     fi
 
-    /opt/hikablue/current/bin/vpn-cli --control-url "$url" --node-id exit-node \
-        --subject "$action" --ca-cert "$work/pki/ca/ca.crt" --remote 192.168.57.1:51820 \
-        "${transport[@]}" --netns "$ns" --state-dir "$work/client-$action" \
-        --session-info "$work/session-$action.json" > "$work/client-$action.log" 2>&1 &
-    manager=$!
-    wait_for_client_info "$action"
-    wait_for probe
-    session_id=$(jq -er '.sessionId' "$work/session-$action.json")
-    printf 'X-Subject: %s\nX-Session-Token: %s\n' "$action" \
-        "$(jq -er '.sessionToken' "$work/session-$action.json")" > "$work/client.headers"
-    kill -TERM "$manager"
-    wait "$manager"
-    manager=""
-    wait_for session_revoked
-    if ip -n "$ns" link show dev tun0 >/dev/null 2>&1; then
-        echo "client tunnel survived shutdown" >&2
-        return 1
+    if [ "$managed" -eq 1 ]; then
+        verify_managed_client "$action"
+        if [ "$action" = install ]; then verify_backup_timer; fi
+    else
+        verify_standalone_client "$action" "${transport[@]}"
     fi
     if [ "$wireguard" -eq 1 ]; then
         [ -z "$(wg show hk-vm-wg peers)" ]
     fi
     echo "$action $version: services ready, admin list authorized, HTTP passed, session revoked"
-    if [ "$managed" -eq 1 ] && [ "$action" = install ]; then
-        verify_managed_client
-        verify_backup_timer
-    fi
     systemctl stop "${units[@]}"
     if [ "$wireguard" -eq 1 ]; then
         if [ -e /run/hikablue-wireguard/wireguard.key ] ||
