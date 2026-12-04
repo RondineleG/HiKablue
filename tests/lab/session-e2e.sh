@@ -15,6 +15,7 @@
 #   tests/lab/session-e2e.sh --drop             gRPC interruption/reconciliation
 #   tests/lab/session-e2e.sh --expire-restart   local expiry across agent restart
 #   tests/lab/session-e2e.sh --engine-restart   same-session client rekey
+#   tests/lab/session-e2e.sh --database-restore recovery from an older backup
 set -euo pipefail
 umask 077
 
@@ -24,12 +25,13 @@ cd "$repo_root"
 . tests/lab/lab-resources.sh
 
 MODE=normal
+SUPERVISE_A=0
 case "${1:-normal}" in
     normal|--normal) MODE=normal ;;
     --drop) MODE=drop ;;
     --expire-restart) MODE=expire-restart ;;
-    --engine-restart) MODE=engine-restart ;;
-    *) echo "usage: $0 [--drop|--expire-restart|--engine-restart]" >&2; exit 2 ;;
+    --engine-restart|--database-restore) MODE=${1#--}; SUPERVISE_A=1 ;;
+    *) echo "usage: $0 [--drop|--expire-restart|--engine-restart|--database-restore]" >&2; exit 2 ;;
 esac
 
 RUN_DIR=$(mktemp -d /tmp/hk-m4-session.XXXXXX)
@@ -38,6 +40,7 @@ RUN_TAG=$(openssl rand -hex 3)
 AGENT="$RUN_DIR/vpn-agent"
 PGBIN=""
 PGDATA="$RUN_DIR/pgdata"
+DB_NAME=postgres
 CTRL_LOG="$RUN_DIR/control.log"
 AGENT_LOG="$RUN_DIR/agent.log"
 SERVER_LOG="$RUN_DIR/server-engine.log"
@@ -160,7 +163,7 @@ api() {
 }
 
 psql_lab() {
-    "$PGBIN/psql" -h 127.0.0.1 -p "$PGPORT" -U "$(id -un)" -d postgres -Atc "$1"
+    "$PGBIN/psql" -h 127.0.0.1 -p "$PGPORT" -U "$(id -un)" -d "$DB_NAME" -Atc "$1"
 }
 
 node_registered() {
@@ -171,7 +174,7 @@ log "build"
 (cd engine-rust && cargo build --release -q)
 (cd agent-go && go build -o "$AGENT" ./cmd/vpn-agent)
 export PATH="$HOME/.dotnet:$PATH"
-dotnet build control-dotnet/VpnControl/VpnControl.csproj -v q --nologo >/dev/null
+dotnet build control-dotnet/VpnControl/VpnControl.csproj -v q --nologo
 
 log "temporary PostgreSQL"
 PGBIN=$(dirname "$(find /usr/lib/postgresql -path '*/bin/initdb' -print 2>/dev/null | sort -V | tail -1)")
@@ -238,23 +241,31 @@ wait_for 5 test -s "$RUN_DIR/http.pid" || fail "HTTP service did not write its p
 HTTP_PID=$(lab_as_root cat "$RUN_DIR/http.pid")
 lab_register_root_pid "$HTTP_PID" "$RUN_DIR"
 
+start_control() {
+    local log_file=$1
+    (
+        cd control-dotnet/VpnControl
+        ASPNETCORE_URLS="$CTRL_URL" \
+            Kestrel__Certificates__Default__Path="$RUN_DIR/pki/server/server.crt" \
+            Kestrel__Certificates__Default__KeyPath="$RUN_DIR/pki/server/server.key" \
+            VpnControl__LabCaPath="$RUN_DIR/pki/ca/ca.crt" \
+            VpnControl__ConnectionString="Host=127.0.0.1;Port=$PGPORT;Database=$DB_NAME;Username=$(id -un);Password=$PGPASSWORD" \
+            VpnControl__HeartbeatToken="$HB_TOKEN" \
+            VpnControl__AdminToken="$ADMIN_TOKEN" \
+            VpnControl__SessionTokenSecret="$SESSION_TOKEN_SECRET" \
+            VpnControl__IpPoolCidr="10.80.1.128/25" \
+            VpnControl__OutboxDispatchMs=100 \
+            VpnControl__ReaperIntervalMs=200 \
+            VpnControl__SessionTtlSeconds=180 \
+            exec dotnet bin/Debug/net10.0/VpnControl.dll
+    ) >"$log_file" 2>&1 &
+    CTRL_PID=$!
+    wait_for 20 curl --cacert "$RUN_DIR/pki/ca/ca.crt" -sf "$CTRL_URL/v1/nodes" \
+        || { tail -60 "$log_file" >&2; fail "control plane did not start"; }
+}
+
 log "control plane"
-ASPNETCORE_URLS="$CTRL_URL" \
-Kestrel__Certificates__Default__Path="$RUN_DIR/pki/server/server.crt" \
-Kestrel__Certificates__Default__KeyPath="$RUN_DIR/pki/server/server.key" \
-VpnControl__LabCaPath="$RUN_DIR/pki/ca/ca.crt" \
-VpnControl__ConnectionString="Host=127.0.0.1;Port=$PGPORT;Database=postgres;Username=$(id -un);Password=$PGPASSWORD" \
-VpnControl__HeartbeatToken="$HB_TOKEN" \
-VpnControl__AdminToken="$ADMIN_TOKEN" \
-VpnControl__SessionTokenSecret="$SESSION_TOKEN_SECRET" \
-VpnControl__IpPoolCidr="10.80.1.128/25" \
-VpnControl__OutboxDispatchMs=100 \
-VpnControl__ReaperIntervalMs=200 \
-VpnControl__SessionTtlSeconds=180 \
-dotnet run --project control-dotnet/VpnControl --no-build >"$CTRL_LOG" 2>&1 &
-CTRL_PID=$!
-wait_for 20 curl --cacert "$RUN_DIR/pki/ca/ca.crt" -sf "$CTRL_URL/v1/nodes" \
-    || { tail -60 "$CTRL_LOG" >&2; fail "control plane did not start"; }
+start_control "$CTRL_LOG"
 
 start_exit_engine() {
     local log_file=$1
@@ -464,7 +475,7 @@ show_session_summary() {
 
 stop_client() {
     local tag=$1 signal=${2:-TERM} pid pid_file manager_pid="" manager_pid_file=""
-    if [ "$MODE" = engine-restart ] && [ "$tag" = client-a ]; then
+    if [ "$SUPERVISE_A" = 1 ] && [ "$tag" = client-a ]; then
         pid_file="$RUN_DIR/client-a-state/$A_ID/engine.pid"
         manager_pid_file="$RUN_DIR/client-a-state/$A_ID/manager.pid"
         lab_as_root test -s "$manager_pid_file" &&
@@ -543,7 +554,7 @@ fi
 echo "  OBSERVED: direct path is inaccessible"
 
 log "provision and supervise sessions A and B"
-if [ "$MODE" = engine-restart ]; then
+if [ "$SUPERVISE_A" = 1 ]; then
     start_client_supervisor "$NS_A" alice client-a
     A_ID=$(client_info_field "$RUN_DIR/client-a-session-info.json" '.sessionId')
     A_TOKEN=$(client_info_field "$RUN_DIR/client-a-session-info.json" '.sessionToken')
@@ -579,7 +590,7 @@ A_INITIAL_LAB_ID=$(psql_lab "select lab_session_id from sessions where session_i
 B_INITIAL_LAB_ID=$(psql_lab "select lab_session_id from sessions where session_id='$B_ID'")
 echo "  OBSERVED: A=$A_IP B=$B_IP; both pending until ACK, then active"
 
-if [ "$MODE" != engine-restart ]; then
+if [ "$SUPERVISE_A" = 0 ]; then
     start_client "$NS_A" "$RUN_DIR/session-a.json.bootstrap" tun0 client-a
 fi
 start_client "$NS_B" "$RUN_DIR/session-b.json.bootstrap" tun0 client-b
@@ -589,7 +600,7 @@ log "HTTP connectivity over both tunnels"
 [ "$(curl_client "$NS_B")" = "hikablue-m4-ok" ] || fail "client B did not receive the expected HTTP body"
 echo "  OBSERVED: clients A and B received hikablue-m4-ok through the tunnel"
 
-if [ "$MODE" = engine-restart ]; then
+if [ "$SUPERVISE_A" = 1 ]; then
     log "restart the exit engine and rekey the same client session"
     OLD_BACKEND=$(psql_lab "select backend_instance_id from nodes where node_id='exit-node'")
     [ -n "$OLD_BACKEND" ] || fail "initial backend instance id missing"
@@ -608,6 +619,17 @@ if [ "$MODE" = engine-restart ]; then
         *"10.80.1.0/24"*) ;;
         *) fail "client A tunnel route missing before restart" ;;
     esac
+
+    if [ "$MODE" = database-restore ]; then
+        log "save the initial active sessions and advance the live epoch allocator"
+        PGHOST=127.0.0.1 PGUSER=$(id -un) PGPORT=$PGPORT PATH="$PGBIN:$PATH" \
+            deploy/debian/backup-postgres.sh --database "$DB_NAME" --output-dir "$RUN_DIR/backup"
+        # Leave two newer sessions outside the backup. They make the first
+        # rekey allocate an epoch higher than either session can get on restore.
+        for suffix in 1 2; do
+            create_session "later-$suffix" "$RUN_DIR/later-$suffix.json" 180
+        done
+    fi
 
     stop_exit_engine
     echo "  OBSERVED: exit engine stopped; no data-plane availability is inferred from process state"
@@ -699,6 +721,45 @@ if [ "$MODE" = engine-restart ]; then
         *) fail "client A tunnel route missing after rekey" ;;
     esac
     echo "  OBSERVED: vpn-cli installed epoch $NEW_A_EPOCH and client A again received hikablue-m4-ok"
+
+    if [ "$MODE" = database-restore ]; then
+        log "restore the older backup with client A still running"
+        stop_agent
+        stop_exit_engine
+        kill_user_pid "$CTRL_PID"
+        wait "$CTRL_PID" 2>/dev/null || true
+        DB_NAME=restored_vpn
+        PGHOST=127.0.0.1 PGUSER=$(id -un) PGPORT=$PGPORT \
+            "$PGBIN/createdb" --template=template0 "$DB_NAME"
+        PGHOST=127.0.0.1 PGUSER=$(id -un) PGPORT=$PGPORT PATH="$PGBIN:$PATH" \
+            deploy/debian/restore-postgres.sh --database "$DB_NAME" \
+                --backup-dir "$RUN_DIR/backup" --confirm-database "$DB_NAME"
+        [ "$(psql_lab "select status from sessions where session_id='$A_ID'")" = Active ] ||
+            fail "the older backup did not contain A's active snapshot"
+
+        start_control "$RUN_DIR/control-restored.log"
+        RESTORE_STATUS=$(curl --cacert "$RUN_DIR/pki/ca/ca.crt" -sS -o /dev/null \
+            -w '%{http_code}' "$CTRL_URL/v1/sessions/$A_ID" \
+            -H 'X-Subject: alice' -H "X-Session-Token: $A_TOKEN")
+        [ "$RESTORE_STATUS" = 503 ] || fail "restored session was visible before backend registration"
+        echo "  OBSERVED: restored active rows returned HTTP 503 before backend registration"
+
+        start_exit_engine "$RUN_DIR/server-engine-restored.log"
+        start_agent "$CTRL_PORT" "$RUN_DIR/agent-restored.log"
+        wait_for_tenths 200 session_is_active "$A_ID" alice "$A_TOKEN" ||
+            fail "restored session A did not become active"
+        RESTORED_A_EPOCH=$(session_epoch "$A_ID" alice "$A_TOKEN")
+        [ "$RESTORED_A_EPOCH" -lt "$NEW_A_EPOCH" ] || fail "the restored epoch did not decrease"
+        [ "$(lease_count "$A_ID")" = 1 ] || fail "the restored session lost A's lease"
+        [ "$(psql_lab "select host(virtual_ip) from sessions where session_id='$A_ID'")" = "$A_IP" ] ||
+            fail "the restored session changed A's virtual IP"
+        wait_for_tenths 200 grep -Fq "vpn-cli: session $A_ID active at epoch $RESTORED_A_EPOCH " \
+            "$RUN_DIR/client-a-cli.log" || fail "vpn-cli did not install the restored backend's keys"
+        assert_client_engine_key_hygiene "$RUN_DIR/client-a-state" "$A_ID"
+        wait_for_tenths 100 curl_client_fast "$NS_A" || fail "restored session did not recover HTTP connectivity"
+        [ "$(curl_client_fast "$NS_A")" = hikablue-m4-ok ] || fail "restored session received a different HTTP body"
+        echo "  OBSERVED: same session, token, IP and lease restored HTTP at epoch $RESTORED_A_EPOCH (previously $NEW_A_EPOCH)"
+    fi
 
     stop_client client-a KILL
     LINK_ERR=$(mktemp "$RUN_DIR/link-check.XXXXXX")

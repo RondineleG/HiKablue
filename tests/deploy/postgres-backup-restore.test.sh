@@ -107,6 +107,10 @@ grep -Fq 'THEN 1 ELSE 0 END' "$PSQL_ARGS" || {
     echo "FAIL: target emptiness query has an incomplete CASE expression" >&2
     exit 1
 }
+grep -Fq 'FROM pg_catalog.pg_user_mappings)' "$PSQL_ARGS" || {
+    echo "FAIL: target emptiness query requires the publicly readable user-mapping view" >&2
+    exit 1
+}
 [ -s "$PG_RESTORE_LIST_ARGS" ] || {
     echo "FAIL: pg_restore did not validate the archive" >&2
     exit 1

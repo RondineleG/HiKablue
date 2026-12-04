@@ -200,9 +200,9 @@ identity configured for libpq. `template0` guarantees a pristine schema; if
 the source uses non-default encoding or locale settings, pass matching
 `--encoding`, `--lc-collate`, and `--lc-ctype` values to `createdb` (and the
 matching ICU provider/locale options when applicable). The restore does not
-use `--create`, so configure any database-level owner, privileges, comments,
-or settings the application requires on the target. Before running these
-commands, set `PGUSER` to the database administrator role and configure
+use `--create`, so apply any database-level owner, privileges, comments, or
+settings the application requires after restoring and before starting the
+control plane. Set `PGUSER` to the database administrator role and configure
 protected authentication through `PGPASSFILE` or an approved local identity;
 set `PGHOST` and `PGPORT` when needed. Do not put passwords in command
 arguments:
@@ -243,9 +243,15 @@ allow it with `--single-transaction`.
 Restoring only PostgreSQL while agents or engines retain newer in-memory
 state can make desired and applied state disagree. Starting a node after a
 restore changes its backend identity; the control plane reconciles the empty
-backend and rekeys eligible sessions before they become active again. A
-checksum detects accidental corruption, not a maliciously replaced archive
-and manifest. Apply EF Core migrations with `dotnet ef database update` or
+backend and rekeys eligible sessions before they become active again. While
+the control plane awaits authenticated registration, it returns HTTP `503`
+for archived active sessions. After a fresh session provision is ACKed, the
+API returns the registered backend identity with the keys. A running
+`vpn-cli` can then replace its engine even if the backup rewound the numeric
+key epoch. Update the control plane before clients so they can read this
+identity. Verify connectivity with `tests/lab/session-e2e.sh --database-restore`
+in the isolated lab. The checksum verifies archive integrity against the
+manifest. Apply EF Core migrations with `dotnet ef database update` or
 the service startup path used by the deployment. Roll back the database only
 from a backup or an explicitly tested reverse migration.
 

@@ -39,7 +39,8 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
             .WithName("GetSessionV1")
             .Produces(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized)
-            .Produces(StatusCodes.Status404NotFound);
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
         app.MapDelete(RouteById, DeleteAsync)
             .WithName("RevokeSessionV1")
             .Produces(StatusCodes.Status202Accepted)

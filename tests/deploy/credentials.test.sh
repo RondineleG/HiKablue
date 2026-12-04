@@ -34,7 +34,12 @@ write_control_source() {
 
 write_control_source first
 bash "$repo_root/deploy/debian/provision-credentials.sh" \
-    --role control --source-dir "$tmp/source" --root "$tmp/root" >/dev/null
+    --role control --source-dir "$tmp/source" --root "$tmp/root" >/dev/null 2>"$tmp/provision.err"
+if [ -s "$tmp/provision.err" ]; then
+    cat "$tmp/provision.err" >&2
+    echo "FAIL: initial provisioning emitted an error" >&2
+    exit 1
+fi
 role="$tmp/root/etc/hikablue/credentials/control"
 [ -L "$role/current" ] || { echo "FAIL: current credential version is not a symlink" >&2; exit 1; }
 first=$(readlink "$role/current")

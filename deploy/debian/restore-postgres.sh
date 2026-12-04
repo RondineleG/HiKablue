@@ -126,7 +126,7 @@ SELECT CASE WHEN
     OR EXISTS (SELECT 1 FROM pg_catalog.pg_default_acl)
     OR EXISTS (SELECT 1 FROM pg_catalog.pg_foreign_data_wrapper)
     OR EXISTS (SELECT 1 FROM pg_catalog.pg_foreign_server)
-    OR EXISTS (SELECT 1 FROM pg_catalog.pg_user_mapping)
+    OR EXISTS (SELECT 1 FROM pg_catalog.pg_user_mappings)
     OR EXISTS (
         SELECT 1
         FROM pg_catalog.pg_language AS l

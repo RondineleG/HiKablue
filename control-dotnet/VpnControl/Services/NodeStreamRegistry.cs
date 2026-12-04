@@ -22,6 +22,7 @@ public sealed record ActiveStream(
 public sealed class NodeStreamRegistry(TimeProvider? timeProvider = null)
 {
     private readonly ConcurrentDictionary<string, ActiveStream> _streams = new();
+    private readonly ConcurrentDictionary<string, string> _registeredBackends = new();
     private readonly ConcurrentDictionary<string, long> _latestPreparedEpochs = new();
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly object _attachLock = new();
@@ -42,6 +43,7 @@ public sealed class NodeStreamRegistry(TimeProvider? timeProvider = null)
             NotePrepared(nodeId, stream);
             _streams.TryGetValue(nodeId, out replaced);
             _streams[nodeId] = stream;
+            _registeredBackends[nodeId] = backendInstanceId;
         }
         // Cancel after releasing the attach lock: cancellation callbacks can run inline.
         replaced?.Closed.Cancel();
@@ -62,6 +64,10 @@ public sealed class NodeStreamRegistry(TimeProvider? timeProvider = null)
             stream = AllocateStream(backendInstanceId, writer, closed);
             NotePrepared(nodeId, stream);
             _streams.TryRemove(nodeId, out replaced);
+            if (!HasRegisteredBackend(nodeId, backendInstanceId))
+            {
+                _registeredBackends.TryRemove(nodeId, out _);
+            }
         }
         replaced?.Closed.Cancel();
         return stream;
@@ -76,10 +82,12 @@ public sealed class NodeStreamRegistry(TimeProvider? timeProvider = null)
         var publish = false;
         lock (_attachLock)
         {
-            if (!_streams.TryGetValue(nodeId, out var current) ||
-                EpochValue(current.StreamEpoch) < EpochValue(stream.StreamEpoch))
+            if (IsLatestPrepared(nodeId, stream.StreamEpoch) &&
+                (!_streams.TryGetValue(nodeId, out var current) ||
+                EpochValue(current.StreamEpoch) < EpochValue(stream.StreamEpoch)))
             {
                 _streams[nodeId] = stream;
+                _registeredBackends[nodeId] = stream.BackendInstanceId;
                 replaced = current;
                 publish = true;
             }
@@ -122,6 +130,12 @@ public sealed class NodeStreamRegistry(TimeProvider? timeProvider = null)
 
     public bool TryGet(string nodeId, out ActiveStream stream) =>
         _streams.TryGetValue(nodeId, out stream!);
+
+    // A control-plane restart clears this evidence. A stream disconnect alone
+    // leaves it intact because the backend still owns its live keys and counters.
+    public bool HasRegisteredBackend(string nodeId, string backendInstanceId) =>
+        _registeredBackends.TryGetValue(nodeId, out var registered) &&
+        string.Equals(registered, backendInstanceId, StringComparison.Ordinal);
 
     public void Detach(string nodeId, string streamEpoch)
     {

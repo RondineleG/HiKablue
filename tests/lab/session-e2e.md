@@ -46,6 +46,12 @@ passes `--netns` to run the child `vpn-engine` inside client A's namespace.
 Client B deliberately keeps the bootstrap keys from before the restart; it
 proves that old key material cannot authenticate after the backend changes.
 
+The `--database-restore` scenario also restores an earlier active-session
+backup into a separate database while client A keeps running. It checks for
+HTTP `503` before the exit node registers, then verifies that a fresh
+backend can restore HTTP connectivity at a lower numerical key epoch while
+preserving client A's session ID, owner token, virtual IP and lease.
+
 The service namespace runs `python3 -m http.server` bound to
 `10.80.1.100:8080` behind the exit node. The control plane leases only
 `10.80.1.128/25`, so this test address can never collide with a client VIP.
@@ -118,6 +124,9 @@ tests/lab/session-e2e.sh --expire-restart
 
 # milestone 5 backend restart, same-session rekey, and client route rollback
 tests/lab/session-e2e.sh --engine-restart
+
+# milestone 5 recovery with a live client after restoring an older database
+tests/lab/session-e2e.sh --database-restore
 
 # repository quality gate, including the privileged labs and the
 # ownership-registry safety test
