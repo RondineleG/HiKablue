@@ -1,9 +1,9 @@
 # Debian deployment and rollback runbook
 
-This directory automates the **isolated laboratory** deployment shape for
-milestone 5. It installs versioned binaries, systemd units, and editable
-sample configuration. It does not route real traffic, configure NAT, start
-services, issue certificates, or generate private keys.
+This directory installs versioned binaries, systemd units, and editable
+sample configuration for the TUN/UDP laboratory and the WireGuard profile.
+The installer copies files and ends before service startup. Operators
+provision credentials and explicitly select which service to start.
 
 ## Contents
 
@@ -351,11 +351,80 @@ pending/new epoch, and starts a new engine only after the session is active.
 Clients not managed by `vpn-cli` must obtain and install the new keys through
 their authorized client flow; stale keys cannot authenticate packets.
 
+## WireGuard systemd profile
+
+Install `wireguard-tools`, `iproute2`, and `nftables` on the dedicated
+Debian node. Set the node identity and the WireGuard interface address,
+endpoint, and egress in the root-owned `/etc/hikablue/agent.env`.
+For forwarding, configure the dedicated node so that new interfaces inherit
+IPv4 forwarding from `net.ipv4.conf.default.forwarding` and the configured
+egress has IPv4 forwarding enabled. The agent checks both settings and
+owns a separate nftables table for forwarding, MSS, and NAT.
+
+Put the node certificate, its private key, CA certificate, and WireGuard
+private key in an owner-only input directory. Use `wireguard.key` for the
+WireGuard key filename. Provision the encrypted profile and start the
+service on the authorized node.
+
+```bash
+sudo bash deploy/debian/provision-credentials.sh --role wireguard --source-dir /path/to/private/node-credentials
+sudo systemctl start hikablue-wireguard.service
+```
+
+The service runs under the existing agent account with `CAP_NET_ADMIN`.
+It stages the decrypted WireGuard key in its private `/run` directory with
+mode `0600`. systemd removes that directory when the service stops.
+The lab agent and the WireGuard service use separate systemd units. Select
+one for the node. Apply the same explicit stop, install, and start sequence
+for upgrade or rollback. To test both releases, run the following command
+in a fresh Debian systemd VM with its external network disconnected.
+
+```bash
+sudo bash tests/deploy/systemd-upgrade.test.sh --wireguard /path/to/release-v1 /path/to/release-v2
+```
+
+An isolated Debian 13 QEMU VM passed install at `7472d954eff8`, upgrade
+to `4ef40c4539ed`, and rollback to `7472d954eff8`. Each phase verified
+the service capability and runtime key mode, node registration, HTTP
+over WireGuard, confirmed revocation, and cleanup on shutdown.
+
+The full-tunnel client requires `systemd-resolved` using its
+`127.0.0.53` DNS stub, and uses `--wireguard-full --wireguard-dns
+ADDRESS --wireguard-probe ADDRESS:PORT`. The probe and resolver should
+be reachable only through the intended tunnel. See [Chapter 7](../../book/en/ch07-full-tunnel-operation.md)
+for the packet paths and the isolated acceptance scenario. Use the
+[control-plane configuration](../../control-dotnet/README.md#authenticated-wireguard-sessions)
+to enable real user authentication and per-node pools.
+
+## WireGuard target-network acceptance
+
+Use an approved node and two test clients with a test account at the
+configured issuer. Record the versions, node pools, allowed egress
+interface, control and UDP endpoints, resolver, and test service before
+connecting.
+
+1. Record the clients' original routes and resolver settings. Connect
+   both clients and wait for the tunneled probe to report connectivity.
+   Check the control API over its original path and confirm the assigned
+   addresses fall inside the corresponding node pools.
+2. Verify the expected DNS answer through the tunnel. Use an approved
+   underlay resolver and IPv6 destination to check that both bypass
+   attempts are blocked during a full IPv4 session.
+3. Send only test data to the approved service. Check TCP transfer in
+   both directions and UDP at the agreed MTU. Inspect the exit
+   counters and confirm clients cannot reach each other through the node.
+4. Revoke one session, verify access stops, and confirm the lease is
+   released only after the node acknowledges peer removal. Check that
+   the other client remains connected.
+5. Recover one test client from abrupt termination, then disconnect it
+   normally. Compare the final routes, resolver, and owned firewall
+   objects with the baseline.
+
 ## Explicit limits
 
-- NAT, MSS clamping, DNS, full tunneling, and production routing require
-  their own acceptance checks. The IPv4 split-tunnel exercise uses the
-  dedicated WireGuard configuration in [Chapter 6](../../book/en/ch06-wireguard-split-tunnel.md).
+- Acceptance for real traffic requires an authorized check in the target
+  network, including the deployment's resolver, identity provider, MTU,
+  firewall, and recovery paths.
 - The custom UDP engine remains lab-only; do not use these units for real
   traffic.
 - The installer does not manage PostgreSQL, issue certificates, or generate

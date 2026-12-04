@@ -25,6 +25,7 @@ builder.WebHost.UseUrls(LoopbackGuard.ListenUrls(builder.Configuration));
 
 builder.Services.AddOpenApi();
 builder.Services.AddVpnControl();
+SessionIdentity.Add(builder.Services);
 
 // Milestone 3 gRPC loop: mTLS client certs carry the node's SPIFFE SAN;
 // certificates are optional at the TLS layer (the REST surface stays
@@ -64,6 +65,8 @@ builder.Services.AddDbContext<ControlDbContext>((provider, options) =>
         ?? "Host=invalid.invalid;Database=vpn_control"));
 
 var app = builder.Build();
+SessionIdentity.Validate(app.Configuration);
+_ = NodeAddressPools.Read(app.Configuration);
 
 if (!string.IsNullOrEmpty(app.Configuration["VpnControl:ConnectionString"]))
 {

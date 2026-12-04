@@ -51,6 +51,8 @@ message NodeRegister {
 message WireGuardEndpoint {
   string public_key = 1;
   string endpoint = 2;
+  // Address and prefix actually configured on the node interface.
+  string tunnel_cidr = 3;
 }
 
 message NodeHeartbeat {

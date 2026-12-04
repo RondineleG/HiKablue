@@ -8,6 +8,7 @@ using VpnControl.Data;
 using VpnControl.Interfaces.Services;
 using VpnControl.Models;
 using VpnControl.Requests;
+using VpnControl.Security;
 
 namespace VpnControl.Services;
 
@@ -167,6 +168,11 @@ public sealed class SessionService(
     {
         var transport = request.Transport ?? "lab";
         var wireGuard = transport == SessionProvisioning.WireGuardTransport;
+        if (!wireGuard && SessionIdentity.Enabled(config))
+        {
+            return RequestResult<SessionView>.WithError(
+                "user-authenticated sessions require WireGuard", EResultStatus.HasValidation);
+        }
         if ((transport != "lab" && !wireGuard) ||
             (wireGuard && !SessionProvisioning.IsWireGuardPublicKey(request.PeerPublicKey)))
         {
@@ -194,7 +200,8 @@ public sealed class SessionService(
             }
         }
 
-        var node = await PickNodeAsync(request.NodeId, wireGuard, cancellationToken);
+        var nodePools = NodeAddressPools.Read(config);
+        var node = await PickNodeAsync(request.NodeId, wireGuard, nodePools, cancellationToken);
         if (node is null)
         {
             return RequestResult<SessionView>.WithError(
@@ -203,7 +210,9 @@ public sealed class SessionService(
         }
 
         var ttl = request.TtlSeconds is > 0 ? Math.Min(request.TtlSeconds.Value, 86400) : DefaultTtlSeconds;
-        var pool = EnumeratePool(PoolCidr).ToList();
+        var poolCidr = nodePools.TryGetValue(node.NodeId, out var configuredPool)
+            ? configuredPool.ToString() : PoolCidr;
+        var pool = EnumeratePool(poolCidr).ToList();
         if (pool.Count == 0 || pool.Count > MaxPoolAddresses)
         {
             return RequestResult<SessionView>.WithError("invalid VpnControl:IpPoolCidr", EResultStatus.HasError);
@@ -446,7 +455,8 @@ public sealed class SessionService(
         return RequestResult<SessionView>.Success(ToView(row), "revocation pending");
     }
 
-    private async Task<Entities.Node?> PickNodeAsync(string? requested, bool wireGuard, CancellationToken ct)
+    private async Task<Entities.Node?> PickNodeAsync(string? requested, bool wireGuard,
+        IReadOnlyDictionary<string, IPNetwork> pools, CancellationToken ct)
     {
         var result = await nodes.GetNodesAsync(ct);
         if (!result.IsSuccess || result.Data is null)
@@ -465,6 +475,7 @@ public sealed class SessionService(
             .Where(n => n.WireGuardPublicKey != null)
             .Select(n => n.NodeId).ToHashSetAsync(ct);
         var eligible = result.Data.Where(n => n.EngineHealthy && !resetting.Contains(n.NodeId) &&
+            (pools.Count == 0 || pools.ContainsKey(n.NodeId)) &&
             wireGuardNodes.Contains(n.NodeId) == wireGuard);
         return requested is null
             ? eligible.MaxBy(n => n.LastSeen)

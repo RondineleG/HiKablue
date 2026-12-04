@@ -18,8 +18,8 @@ primeras fases: el contrato y su identidad, luego la memoria.
 > `tests/lab/pki/` es generada localmente por `gen-lab-pki.sh` y es
 > *solo de laboratorio* — nunca promovida. La propiedad de sesiones combina el
 > encabezado de laboratorio `X-Subject` con una capability de bootstrap por
-> sesión; un token de administrador sigue disponible para operadores. La
-> autenticación real de usuarios queda para el hito de cuentas de usuario.
+> sesión; un token de administrador sigue disponible para operadores. El
+> [capítulo 7](ch07-full-tunnel-operation.md) cubre el perfil WireGuard autenticado.
 
 ## Primero el contrato: `NodeChannel`
 

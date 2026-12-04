@@ -4,8 +4,13 @@ set -euo pipefail
 umask 077
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+wireguard=0
+if [ "${1:-}" = --wireguard ]; then
+    wireguard=1
+    shift
+fi
 if [ "$#" -ne 2 ]; then
-    echo "usage: $0 RELEASE_V1 RELEASE_V2" >&2
+    echo "usage: $0 [--wireguard] RELEASE_V1 RELEASE_V2" >&2
     exit 2
 fi
 if [ "$(id -u)" != 0 ] || ! systemd-detect-virt --vm --quiet ||
@@ -37,6 +42,11 @@ link_owned=0
 database_owned=0
 role_owned=0
 units=(hikablue-control.service hikablue-engine.service hikablue-agent.service)
+agent_role=node
+if [ "$wireguard" -eq 1 ]; then
+    units=(hikablue-control.service hikablue-wireguard.service)
+    agent_role=wireguard
+fi
 
 cleanup() {
     local result=$?
@@ -50,6 +60,9 @@ cleanup() {
     systemctl stop "${units[@]}" 2>/dev/null || true
     if [ "$link_owned" -eq 1 ]; then ip link del "$veth" 2>/dev/null || true; fi
     if [ "$namespace_owned" -eq 1 ]; then ip netns del "$ns" 2>/dev/null || true; fi
+    if [ "$wireguard" -eq 1 ] && [ -s "$work/default-forwarding" ]; then
+        sysctl -qw "net.ipv4.conf.default.forwarding=$(cat "$work/default-forwarding")" || true
+    fi
     if [ "$database_owned" -eq 1 ]; then runuser -u postgres -- dropdb "$db" || true; fi
     if [ "$role_owned" -eq 1 ]; then runuser -u postgres -- dropuser "$db" || true; fi
     rm -rf -- "$work"
@@ -88,12 +101,25 @@ install -m 0600 "$work/pki/ca/ca.crt" "$work/control/lab-ca.crt"
 install -m 0600 "$work/pki/ca/ca.crt" "$work/node/lab-ca.crt"
 install -m 0600 "$work/pki/server/server.crt" "$work/pki/server/server.key" "$work/control/"
 install -m 0600 "$work/pki/nodes/exit-node/node.crt" "$work/pki/nodes/exit-node/node.key" "$work/node/"
+if [ "$wireguard" -eq 1 ]; then
+    modprobe wireguard
+    mv "$work/node" "$work/wireguard"
+    wg genkey >"$work/wireguard/wireguard.key"
+    cat >>/etc/hikablue/agent.env <<EOF
+WIREGUARD_INTERFACE=hk-vm-wg
+WIREGUARD_CIDR=10.80.1.1/24
+WIREGUARD_ENDPOINT=192.168.57.1:51820
+WIREGUARD_EGRESS=$veth
+EOF
+    sysctl -n net.ipv4.conf.default.forwarding >"$work/default-forwarding"
+    sysctl -qw net.ipv4.conf.default.forwarding=1
+fi
 printf 'Host=127.0.0.1;Database=%s;Username=%s;Password=%s\n' "$db" "$db" "$pg_password" > "$work/control/connection-string"
 for token in heartbeat-token admin-token session-token-secret; do
     openssl rand -hex 32 > "$work/control/$token"
 done
 printf 'X-Admin-Token: %s\n' "$(cat "$work/control/admin-token")" > "$work/admin.headers"
-for role in control node; do
+for role in control "$agent_role"; do
     bash "$repo_root/deploy/debian/provision-credentials.sh" --role "$role" --source-dir "$work/$role"
 done
 
@@ -104,6 +130,9 @@ link_owned=1
 ip link set "$peer" netns "$ns"
 ip address add 192.168.57.1/30 dev "$veth"
 ip link set "$veth" up
+if [ "$wireguard" -eq 1 ]; then
+    sysctl -qw "net.ipv4.conf.$veth.forwarding=1"
+fi
 ip -n "$ns" address add 192.168.57.2/30 dev "$peer"
 ip -n "$ns" link set "$peer" up
 ip -n "$ns" link set lo up
@@ -111,7 +140,7 @@ printf 'hikablue-systemd-ok\n' > "$work/www/index.html"
 python3 -m http.server 8080 --bind 0.0.0.0 --directory "$work/www" >"$work/http.log" 2>&1 &
 http_pid=$!
 
-api() { curl --noproxy '*' --cacert "$work/pki/ca/ca.crt" --max-time 4 -fsS "$@"; }
+api() { curl --noproxy '*' --cacert "$work/pki/ca/ca.crt" --max-time 15 -fsS "$@"; }
 url=https://127.0.0.1:7443
 registered() { api -H "@$work/admin.headers" "$url/v1/nodes" | jq -e '.data[] | select(.nodeId == "exit-node" and .engineHealthy)'; }
 probe() {
@@ -124,8 +153,37 @@ session_revoked() {
         jq -e '.data.status == "revoked"'
 }
 
+admin_session_state() {
+    api -H "@$work/admin.headers" "$url/v1/sessions/$1" | jq -e --arg status "$2" '.data.status == $status'
+}
+
+prime_wireguard_session_api() {
+    local key body id
+    key=$(wg genkey | wg pubkey)
+    body=$(jq -cn --arg key "$key" '{nodeId:"exit-node",transport:"wireguard",peerPublicKey:$key,ttlSeconds:180}')
+    local headers=(-H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)"
+        -H 'X-Subject: fixture-warmup' -H 'Content-Type: application/json')
+    id=$(api --max-time 90 "${headers[@]}" -d "$body" "$url/v1/sessions" | jq -er '.data.sessionId')
+    wait_for admin_session_state "$id" active
+    api -X DELETE -H "@$work/admin.headers" "$url/v1/sessions/$id" >/dev/null
+    wait_for admin_session_state "$id" revoked
+}
+
+wait_for_client_info() {
+    local action=$1
+    for _ in $(seq 30); do
+        [ ! -s "$work/session-$action.json" ] || return 0
+        kill -0 "$manager" 2>/dev/null || break
+        sleep 2
+    done
+    cat "$work/client-$action.log" >&2
+    printf 'client failed to create a session during %s\n' "$action" >&2
+    return 1
+}
+
 verify_release() {
     local version=$1 action=$2 unit installed session_id
+    local transport=(--peer 10.80.1.1)
     [ "$(readlink /opt/hikablue/current)" = "releases/$version" ]
     for unit in "${units[@]}"; do
         installed="/etc/systemd/system/$unit"
@@ -135,18 +193,30 @@ verify_release() {
     wait_for api "$url/health/ready"
     wait_for registered
     for unit in "${units[@]}"; do systemctl is-active --quiet "$unit"; done
-    for socket in engine control; do
-        [ "$(stat -c '%a %U %G' "/run/hikablue-engine/$socket.sock")" = "660 hikablue-engine hikablue-agent" ]
-    done
-    runuser -u hikablue-agent -- /opt/hikablue/current/bin/vpn-agent \
-        --metrics-sock /run/hikablue-engine/engine.sock >/dev/null
+    if [ "$wireguard" -eq 1 ]; then
+        transport=(--wireguard-route 10.80.1.1/32)
+        ip -4 -o address show dev hk-vm-wg | grep -Fq '10.80.1.1/24'
+        wg show hk-vm-wg listen-port | grep -Fxq 51820
+        systemctl show -P CapabilityBoundingSet hikablue-wireguard.service | grep -Fxq cap_net_admin
+        [ "$(stat -c '%a %U' /run/hikablue-wireguard/wireguard.key)" = "600 hikablue-agent" ]
+        echo "$action $version: WireGuard agent registered with the expected interface and permissions"
+        # CPU emulation can make the first ASP.NET and EF request slower
+        # than the normal CLI request deadline.
+        prime_wireguard_session_api
+    else
+        for socket in engine control; do
+            [ "$(stat -c '%a %U %G' "/run/hikablue-engine/$socket.sock")" = "660 hikablue-engine hikablue-agent" ]
+        done
+        runuser -u hikablue-agent -- /opt/hikablue/current/bin/vpn-agent \
+            --metrics-sock /run/hikablue-engine/engine.sock >/dev/null
+    fi
 
     /opt/hikablue/current/bin/vpn-cli --control-url "$url" --node-id exit-node \
         --subject "$action" --ca-cert "$work/pki/ca/ca.crt" --remote 192.168.57.1:51820 \
-        --peer 10.80.1.1 --netns "$ns" --state-dir "$work/client-$action" \
+        "${transport[@]}" --netns "$ns" --state-dir "$work/client-$action" \
         --session-info "$work/session-$action.json" > "$work/client-$action.log" 2>&1 &
     manager=$!
-    wait_for test -s "$work/session-$action.json"
+    wait_for_client_info "$action"
     wait_for probe
     session_id=$(jq -er '.sessionId' "$work/session-$action.json")
     printf 'X-Subject: %s\nX-Session-Token: %s\n' "$action" \
@@ -159,8 +229,19 @@ verify_release() {
         echo "client tunnel survived shutdown" >&2
         return 1
     fi
-    echo "$action $version: services ready, admin list and engine sockets authorized, HTTP passed, session revoked"
+    if [ "$wireguard" -eq 1 ]; then
+        [ -z "$(wg show hk-vm-wg peers)" ]
+    fi
+    echo "$action $version: services ready, admin list authorized, HTTP passed, session revoked"
     systemctl stop "${units[@]}"
+    if [ "$wireguard" -eq 1 ]; then
+        if [ -e /run/hikablue-wireguard/wireguard.key ] ||
+            ip link show dev hk-vm-wg >/dev/null 2>&1 ||
+            nft list tables | grep -F 'table ip hk_wg_'; then
+            echo "WireGuard interface or its firewall survived shutdown" >&2
+            return 1
+        fi
+    fi
     [ -z "$(ip -4 route show dev tun0 2>/dev/null || true)" ]
     if ip link show dev tun0 >/dev/null 2>&1; then
         echo "engine tunnel survived shutdown" >&2

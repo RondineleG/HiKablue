@@ -57,9 +57,10 @@ Keep this table current: every milestone change set updates the status and links
 The M2 point-to-point test verifies virtual-IP ping. The M4/M5 lab adds IPv4
 forwarding and an isolated HTTP service through the exit node.
 
-The packaged release upgrade and rollback were verified on an isolated
-Debian 13 VM with systemd. General NAT, MSS clamping, DNS, IPv6, and
-full-tunnel routing have separate acceptance work. [Debian runbook](deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd) · [Remaining work](vpn-debian-specification.md#remaining-work)
+The packaged TUN release upgrade and rollback were verified on an isolated
+Debian 13 VM with systemd. The WireGuard full-tunnel laboratory verifies
+default routing, DNS, outbound IPv6 blocking, NAT, packet sizing, and
+recovery. [Debian runbook](deploy/debian/README.md#wireguard-systemd-profile) · [Remaining work](vpn-debian-specification.md#remaining-work)
 
 ## Validate locally
 
@@ -103,6 +104,7 @@ The living ebook ships in **English, Spanish, and Brazilian Portuguese**, update
 | 4 — Data-plane crypto | 4 | [read](book/en/ch04-data-plane-crypto.md) | [leer](book/es/ch04-data-plane-crypto.md) | [ler](book/pt-BR/ch04-data-plane-crypto.md) |
 | 5 — Deployment and recovery | 5 | [read](book/en/ch05-deployment-recovery.md) | [leer](book/es/ch05-deployment-recovery.md) | [ler](book/pt-BR/ch05-deployment-recovery.md) |
 | 6 — WireGuard split tunnel | 6 | [read](book/en/ch06-wireguard-split-tunnel.md) | [leer](book/es/ch06-wireguard-split-tunnel.md) | [ler](book/pt-BR/ch06-wireguard-split-tunnel.md) |
+| 7 — WireGuard full tunnel and node operations | 6 | [read](book/en/ch07-full-tunnel-operation.md) | [leer](book/es/ch07-full-tunnel-operation.md) | [ler](book/pt-BR/ch07-full-tunnel-operation.md) |
 
 ## Project documents
 

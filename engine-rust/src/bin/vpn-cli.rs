@@ -1,19 +1,24 @@
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use clap::Parser;
-use reqwest::{header::HeaderValue, Certificate, Client, Url};
+use reqwest::{
+    header::{HeaderMap, HeaderValue, AUTHORIZATION},
+    Certificate, Client, Url,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, OpenOptions},
-    io::Write,
-    net::{Ipv4Addr, SocketAddr},
+    io::{Read, Write},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     path::{Path, PathBuf},
     process::Stdio,
+    sync::Arc,
     time::Duration,
 };
 use tokio::{
+    net::TcpSocket,
     process::{Child, Command},
-    time::sleep,
+    time::{sleep, timeout, Instant},
 };
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
@@ -31,8 +36,10 @@ struct Args {
     control_url: Url,
     #[arg(long)]
     node_id: String,
-    #[arg(long)]
+    #[arg(long, default_value = "")]
     subject: String,
+    #[arg(long)]
+    access_token_file: Option<PathBuf>,
     #[arg(long)]
     ca_cert: PathBuf,
     #[arg(long)]
@@ -41,6 +48,12 @@ struct Args {
     peer: Option<Ipv4Addr>,
     #[arg(long)]
     wireguard_route: Option<wireguard::SplitRoute>,
+    #[arg(long, conflicts_with = "wireguard_route", requires_all = ["wireguard_dns", "wireguard_probe"])]
+    wireguard_full: bool,
+    #[arg(long, requires = "wireguard_full")]
+    wireguard_dns: Option<Ipv4Addr>,
+    #[arg(long)]
+    wireguard_probe: Option<SocketAddrV4>,
     #[arg(long, default_value_t = 24)]
     tun_prefix: u8,
     #[arg(long, default_value_t = 180)]
@@ -130,6 +143,12 @@ struct EngineRun {
 enum ClientTunnel {
     Lab(EngineRun),
     WireGuard(wireguard::Link),
+}
+
+struct WireGuardClient {
+    keys: wireguard::KeyPair,
+    owner: Arc<wireguard::Ownership>,
+    full: Option<wireguard::FullProfile>,
 }
 
 struct DirectoryCleanup(Option<PathBuf>);
@@ -223,29 +242,21 @@ async fn run() -> Result<()> {
     let args = Args::parse();
     validate_args(&args)?;
 
-    let client = build_client(&args.ca_cert)?;
-    let wireguard_keys = match args.wireguard_route {
-        Some(route) => {
-            let control_host = args
-                .control_url
-                .host_str()
-                .context("missing control host")?;
-            let control_port = args
-                .control_url
-                .port_or_known_default()
-                .context("missing control port")?;
-            let control_addrs = tokio::net::lookup_host((control_host, control_port)).await?;
-            for address in control_addrs {
-                if let SocketAddr::V4(address) = address {
-                    if route.contains(*address.ip()) {
-                        bail!("WireGuard route would capture control traffic");
-                    }
-                }
-            }
-            Some(wireguard::KeyPair::generate()?)
-        }
-        None => None,
-    };
+    let wireguard = prepare_wireguard(&args).await?;
+    let pinned_control = wireguard
+        .as_ref()
+        .and_then(|client| client.full.as_ref())
+        .map(|profile| {
+            (
+                args.control_url.host_str().expect("validated control host"),
+                profile.control,
+            )
+        });
+    let client = build_client_with_control(
+        &args.ca_cert,
+        pinned_control,
+        args.access_token_file.as_deref(),
+    )?;
     let sessions_url = args
         .control_url
         .join("/v1/sessions")
@@ -256,7 +267,7 @@ async fn run() -> Result<()> {
         sessions_url,
         &args,
         &session_idempotency_key,
-        wireguard_keys.as_ref().map(|keys| keys.public.as_str()),
+        wireguard.as_ref().map(|client| client.keys.public.as_str()),
     )
     .await?;
 
@@ -296,11 +307,11 @@ async fn run() -> Result<()> {
             write_session_info(path, &info)?;
         }
         println!(
-            "vpn-cli: session {} created for {} at epoch {}",
-            info.session_id, info.subject, info.initial_key_epoch
+            "vpn-cli: session {} created at epoch {}",
+            info.session_id, info.initial_key_epoch
         );
 
-        supervise(&client, &args, &info, wireguard_keys.as_ref()).await
+        supervise(&client, &args, &info, wireguard.as_ref()).await
     }
     .await;
     let revocation_result = revoke_session(&client, &args, &info).await;
@@ -324,30 +335,118 @@ async fn run() -> Result<()> {
     }
 }
 
+async fn prepare_wireguard(args: &Args) -> Result<Option<WireGuardClient>> {
+    if args.wireguard_route.is_none() && !args.wireguard_full {
+        return Ok(None);
+    }
+    let owner =
+        wireguard::Ownership::acquire(&args.state_dir, &args.tun_name, args.netns.as_deref())?;
+    let host = args
+        .control_url
+        .host_str()
+        .context("missing control host")?;
+    let port = args
+        .control_url
+        .port_or_known_default()
+        .context("missing control port")?;
+    let mut addresses = tokio::net::lookup_host((host, port)).await?;
+    let full = if let Some(dns) = args.wireguard_dns {
+        let control = addresses
+            .find_map(|address| match address {
+                SocketAddr::V4(address) => Some(address),
+                _ => None,
+            })
+            .context("WireGuard full tunneling requires an IPv4 control API")?;
+        let SocketAddr::V4(endpoint) = args.remote else {
+            bail!("WireGuard full tunneling requires an IPv4 UDP endpoint");
+        };
+        if dns == *endpoint.ip() || dns == *control.ip() {
+            bail!(
+                "the full-tunnel resolver must use an address distinct from the underlay endpoints"
+            );
+        }
+        Some(wireguard::FullProfile {
+            dns,
+            endpoint,
+            control,
+        })
+    } else {
+        if let Some(route) = args.wireguard_route {
+            for address in addresses {
+                if matches!(address, SocketAddr::V4(address) if route.contains(*address.ip())) {
+                    bail!("WireGuard route would capture control traffic");
+                }
+            }
+        }
+        None
+    };
+    Ok(Some(WireGuardClient {
+        keys: wireguard::KeyPair::generate()?,
+        owner,
+        full,
+    }))
+}
+
 // coverage: lab-only end
 
 fn validate_args(args: &Args) -> Result<()> {
     if args.control_url.scheme() != "https" {
         bail!("--control-url must use HTTPS");
     }
-    if args.node_id.trim().is_empty() || args.subject.trim().is_empty() {
-        bail!("--node-id and --subject must not be blank");
+    if args.node_id.trim().is_empty()
+        || (args.subject.trim().is_empty() && args.access_token_file.is_none())
+    {
+        bail!("provide a node ID and either an access-token file or a lab subject");
     }
     if !(30..=86_400).contains(&args.ttl_seconds) {
         bail!("--ttl-seconds must be between 30 and 86400");
     }
     if !(16..=30).contains(&args.tun_prefix) {
-        bail!("--tun-prefix must be between 16 and 30; full-tunnel prefixes are deferred");
+        bail!("--tun-prefix must be between 16 and 30");
     }
     if !(100..=30_000).contains(&args.poll_interval_ms) {
         bail!("--poll-interval-ms must be between 100 and 30000");
     }
-    if let Some(route) = args.wireguard_route {
+    if args.wireguard_full
+        && (args.netns.is_some()
+            || args.wireguard_dns.is_none()
+            || args.wireguard_probe.is_none()
+            || args.wireguard_route.is_some())
+    {
+        bail!("full tunneling requires DNS and a probe in the client's own network namespace");
+    }
+    if let Some(dns) = args.wireguard_dns {
+        if !args.wireguard_full
+            || dns.is_loopback()
+            || dns.is_unspecified()
+            || dns.is_multicast()
+            || dns.is_broadcast()
+        {
+            bail!("--wireguard-dns requires full tunneling and a unicast resolver reached through the tunnel");
+        }
+    }
+    if let Some(address) = args.wireguard_probe {
+        if args.netns.is_some()
+            || address.port() == 0
+            || address.ip().is_loopback()
+            || (!args.wireguard_full
+                && !args
+                    .wireguard_route
+                    .is_some_and(|route| route.contains(*address.ip())))
+        {
+            bail!("--wireguard-probe requires a nonlocal address routed through WireGuard in the client's namespace");
+        }
+    }
+    if args.wireguard_route.is_some() || args.wireguard_full {
         wireguard::validate_interface(&args.tun_name)?;
         let SocketAddr::V4(endpoint) = args.remote else {
             bail!("WireGuard requires an IPv4 endpoint");
         };
-        if route.contains(*endpoint.ip()) || endpoint.port() == 0 {
+        if args
+            .wireguard_route
+            .is_some_and(|route| route.contains(*endpoint.ip()))
+            || endpoint.port() == 0
+        {
             bail!("WireGuard route would capture the endpoint or the port is missing");
         }
         if args.engine.is_some() || args.metrics_sock.is_some() {
@@ -368,16 +467,57 @@ fn validate_args(args: &Args) -> Result<()> {
     Ok(())
 }
 
-fn build_client(ca_path: &Path) -> Result<Client> {
+fn build_client_with_control(
+    ca_path: &Path,
+    control: Option<(&str, SocketAddrV4)>,
+    access_token_file: Option<&Path>,
+) -> Result<Client> {
     let pem = fs::read(ca_path)
         .with_context(|| format!("read control-plane CA certificate {}", ca_path.display()))?;
     let ca = Certificate::from_pem(&pem).context("parse control-plane CA certificate")?;
-    Client::builder()
+    let mut client = Client::builder()
         .https_only(true)
         .add_root_certificate(ca)
-        .timeout(Duration::from_secs(5))
-        .build()
-        .context("build HTTPS client")
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5));
+    if let Some((host, address)) = control {
+        client = client.no_proxy().resolve(host, SocketAddr::V4(address));
+    }
+    if let Some(path) = access_token_file {
+        let mut headers = HeaderMap::new();
+        headers.insert(AUTHORIZATION, read_access_token(path)?);
+        client = client.default_headers(headers);
+    }
+    client.build().context("build HTTPS client")
+}
+
+fn read_access_token(path: &Path) -> Result<HeaderValue> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    const MAX_TOKEN_SIZE: usize = 16 * 1024;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .context("open access-token file")?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.permissions().mode() & 0o077 != 0 {
+        bail!("access-token file must be an owner-only regular file");
+    }
+    let mut text = Zeroizing::new(String::new());
+    (&mut file)
+        .take((MAX_TOKEN_SIZE + 1) as u64)
+        .read_to_string(&mut text)?;
+    let token = text.trim();
+    if text.len() > MAX_TOKEN_SIZE
+        || token.is_empty()
+        || token.bytes().any(|byte| byte.is_ascii_whitespace())
+    {
+        bail!("access-token file must contain one nonempty bearer token");
+    }
+    let value = Zeroizing::new(format!("Bearer {token}"));
+    let mut header = HeaderValue::from_str(&value).context("invalid bearer header")?;
+    header.set_sensitive(true);
+    Ok(header)
 }
 
 async fn create_session(
@@ -448,7 +588,7 @@ async fn supervise(
     client: &Client,
     args: &Args,
     info: &SessionInfo,
-    wireguard_keys: Option<&wireguard::KeyPair>,
+    wireguard: Option<&WireGuardClient>,
 ) -> Result<()> {
     ensure_private_directory(&args.state_dir)?;
     let state_dir = args.state_dir.join(&info.session_id);
@@ -463,6 +603,8 @@ async fn supervise(
     let mut running: Option<ClientTunnel> = None;
     let mut installed_generation: Option<(String, u64)> = None;
     let mut first_poll = true;
+    let mut probe_state = None;
+    let mut probe_after = Instant::now();
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
 
@@ -494,6 +636,23 @@ async fn supervise(
             }
         }
         first_poll = false;
+        if let (Some(ClientTunnel::WireGuard(_)), Some(address)) =
+            (running.as_ref(), args.wireguard_probe)
+        {
+            if Instant::now() >= probe_after {
+                let connected = probe_tunnel(&args.tun_name, address).await;
+                if probe_state != Some(connected) {
+                    let state = if connected {
+                        "connected"
+                    } else {
+                        "provisioned; probe unavailable"
+                    };
+                    println!("vpn-cli: session {} {state}", info.session_id);
+                    probe_state = Some(connected);
+                }
+                probe_after = Instant::now() + Duration::from_secs(5);
+            }
+        }
 
         let mut view =
             match fetch_session(client, &session_url, &info.subject, &info.session_token).await {
@@ -518,6 +677,11 @@ async fn supervise(
         };
         let is_active = view.status == "active";
         if !is_active {
+            if view.status == "pending" && args.wireguard_full && running.is_some() {
+                // Keep the firewall, routing and DNS in place during
+                // reprovisioning. A pending session cannot become a bypass.
+                continue;
+            }
             if let Some(engine) = running.take() {
                 if let Err(error) = stop_tunnel(engine).await {
                     break Err(error);
@@ -553,6 +717,30 @@ async fn supervise(
             }
             EpochDecision::Unchanged => continue,
             EpochDecision::New => {
+                if let (true, Some(ClientTunnel::WireGuard(link)), Some(runtime)) =
+                    (args.wireguard_full, running.as_mut(), wireguard)
+                {
+                    let updated = (|| {
+                        let peer = view
+                            .wire_guard
+                            .as_ref()
+                            .filter(|_| view.transport.as_deref() == Some("wireguard"))
+                            .context("session omitted WireGuard details during reprovisioning")?;
+                        wireguard::validate_peer(peer, args.remote)?;
+                        link.refresh_full_peer(&runtime.keys, peer)
+                    })();
+                    if let Err(error) = updated {
+                        break Err(error);
+                    }
+                    println!(
+                        "vpn-cli: session {} provisioned at epoch {epoch} (WireGuard interface {})",
+                        info.session_id, args.tun_name
+                    );
+                    probe_state = None;
+                    probe_after = Instant::now();
+                    installed_generation = Some((backend_instance_id, epoch));
+                    continue;
+                }
                 if let Some(engine) = running.take() {
                     if let Err(error) = stop_tunnel(engine).await {
                         break Err(error);
@@ -562,28 +750,28 @@ async fn supervise(
         }
 
         let tunnel_result: Result<ClientTunnel> = async {
-            match (
-                args.wireguard_route,
-                wireguard_keys,
-                view.transport.as_deref(),
-            ) {
-                (Some(route), Some(pair), Some("wireguard")) => {
+            match (args.wireguard_route, wireguard, view.transport.as_deref()) {
+                (route, Some(wireguard), Some("wireguard")) => {
                     let peer = view
                         .wire_guard
                         .as_ref()
                         .context("session omitted WireGuard details")?;
                     wireguard::validate_peer(peer, args.remote)?;
+                    let routing = if let Some(profile) = &wireguard.full {
+                        wireguard::Routing::Full(profile)
+                    } else {
+                        wireguard::Routing::Split(route.context("missing private split route")?)
+                    };
                     let link = wireguard::Link::start(
-                        &args.tun_name,
-                        args.netns.as_deref(),
-                        route,
+                        &wireguard.owner,
+                        routing,
                         info.virtual_ip,
                         1400,
-                        pair,
+                        &wireguard.keys,
                         peer,
                     )?;
                     println!(
-                        "vpn-cli: session {} active at epoch {} (WireGuard interface {})",
+                        "vpn-cli: session {} provisioned at epoch {} (WireGuard interface {})",
                         info.session_id, epoch, args.tun_name
                     );
                     Ok(ClientTunnel::WireGuard(link))
@@ -607,6 +795,8 @@ async fn supervise(
             Ok(tunnel) => Some(tunnel),
             Err(error) => break Err(error),
         };
+        probe_state = None;
+        probe_after = Instant::now();
         installed_generation = Some((backend_instance_id, epoch));
     };
 
@@ -629,6 +819,19 @@ async fn supervise(
     }
     remove_file_if_exists(&manager_pid_file)?;
     loop_result
+}
+
+async fn probe_tunnel(interface: &str, address: SocketAddrV4) -> bool {
+    let Ok(socket) = TcpSocket::new_v4() else {
+        return false;
+    };
+    if socket.bind_device(Some(interface.as_bytes())).is_err() {
+        return false;
+    }
+    matches!(
+        timeout(Duration::from_secs(2), socket.connect(address.into())).await,
+        Ok(Ok(_))
+    )
 }
 
 async fn stop_tunnel(tunnel: ClientTunnel) -> Result<()> {
@@ -1573,10 +1776,14 @@ mod tests {
             control_url: Url::parse("https://127.0.0.1:7443").expect("valid URL"),
             node_id: "edge-1".to_owned(),
             subject: "alice".to_owned(),
+            access_token_file: None,
             ca_cert: PathBuf::from("ca.crt"),
             remote: "192.168.50.1:51820".parse().expect("valid endpoint"),
             peer: Some(Ipv4Addr::new(10, 80, 1, 1)),
             wireguard_route: None,
+            wireguard_full: false,
+            wireguard_dns: None,
+            wireguard_probe: None,
             tun_prefix: 24,
             ttl_seconds: 180,
             tun_name: "tun0".to_owned(),
@@ -1603,5 +1810,38 @@ mod tests {
         assert!(validate_args(&args).is_err());
         args.remote = "10.80.1.100:51820".parse().unwrap();
         assert!(validate_args(&args).is_err());
+    }
+
+    #[test]
+    fn full_tunnel_requires_dns_and_an_in_namespace_probe() {
+        let mut args = test_args();
+        args.wireguard_full = true;
+        assert!(validate_args(&args).is_err());
+        args.wireguard_dns = Some("10.80.1.53".parse().unwrap());
+        args.wireguard_probe = Some("10.80.1.100:8080".parse().unwrap());
+        validate_args(&args).unwrap();
+        args.netns = Some("another-namespace".into());
+        assert!(validate_args(&args).is_err());
+        args.netns = None;
+        args.wireguard_dns = Some(Ipv4Addr::LOCALHOST);
+        assert!(validate_args(&args).is_err());
+    }
+
+    #[test]
+    fn reads_bearer_from_an_owner_only_file_and_redacts_header() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("vpn-cli-bearer-{}", Uuid::new_v4()));
+        let _cleanup = DirectoryCleanup(Some(dir.clone()));
+        create_private_directory(&dir).unwrap();
+        let path = dir.join("fixture");
+        write_private_new_file(&path, b"test.identity.signature\n").unwrap();
+        let value = read_access_token(&path).unwrap();
+        assert_eq!(value, "Bearer test.identity.signature");
+        assert!(value.is_sensitive());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(read_access_token(&path).is_err());
+        let symlink = dir.join("another-path");
+        std::os::unix::fs::symlink(&path, &symlink).unwrap();
+        assert!(read_access_token(&symlink).is_err());
     }
 }

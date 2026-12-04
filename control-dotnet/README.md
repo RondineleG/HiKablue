@@ -27,8 +27,7 @@ auditing backed by PostgreSQL. Today it delivers:
 - `GET /health/live`, `GET /health/ready` — liveness, and readiness that
   additionally proves PostgreSQL answers (`SELECT 1`).
 
-Caller identity is still lab-grade: `X-Subject` names the owner but is
-not user authentication. Session-level access control comes from the
+In the isolated lab, `X-Subject` names the owner. Session-level access control comes from the
 bootstrap `sessionToken`: owner GET/DELETE require `X-Session-Token`
 unless `X-Admin-Token` matches `VpnControl:AdminToken`. Only the SHA-256
 digest of the token is stored; idempotent replay derives the same token
@@ -42,6 +41,37 @@ heartbeat slice stays usable and only DB-backed routes fail.
   session service on real PostgreSQL via Testcontainers (last-IP
   contention, idempotency replay/conflict, revoke lifecycle, owner/admin
   reads).
+
+## Authenticated WireGuard sessions
+
+Configure the control-plane service with a trusted OpenID Connect issuer and
+its API audience. The issuer must serve discovery metadata and signing keys
+over HTTPS. Use an audience for the API and issue access tokens with the
+configured scope.
+
+```dotenv
+VpnControl__UserAuthentication__Enabled=true
+VpnControl__UserAuthentication__Authority=https://identity.example.test
+VpnControl__UserAuthentication__Audience=hikablue-api
+VpnControl__UserAuthentication__RequiredScope=vpn.sessions
+VpnControl__NodePools__exit_east=10.80.1.0/24
+VpnControl__NodePools__exit_west=10.80.2.0/24
+```
+
+Issue a token through the organization's identity provider, store it in a
+private file, and pass the file to `vpn-cli --access-token-file`. The API
+uses the validated token's `sub` claim as session owner and continues to
+require the session capability for owner reads and revocations. The
+authenticated profile accepts WireGuard sessions only. Node certificates
+still authenticate gRPC registration.
+
+Node pools must be canonical, non-overlapping IPv4 prefixes. The first
+usable address is the gateway. For example, `exit_east` configures
+`10.80.1.1/24` on its WireGuard interface and registers that exact address
+and prefix over mTLS. Drain conflicting leases before changing its pool.
+Loopback remains the application listener. Expose only the intended REST
+routes through a TLS entry point, and preserve client certificates on
+the node's gRPC connection.
 
 **Security:** the heartbeat endpoint is **lab-only** and answers only to a
 **shared secret**: every request must carry `X-Heartbeat-Token`, configured
@@ -99,10 +129,9 @@ Proteções ativas no Marco 1 (laboratório isolado):
 - Nós que param de enviar heartbeat expiram do registro após 10 minutos
   sem `LastSeen` novo.
 - O documento OpenAPI é servido em `/openapi/v1.json` (loopback apenas).
-- A identidade de chamada em `/v1/sessions` ainda usa `X-Subject` como
-  rótulo de laboratório, sem autenticação real de usuário. O acesso do
-  dono exige a capability `sessionToken` devolvida no bootstrap e enviada
-  como `X-Session-Token`; apenas o resumo SHA-256 dela é persistido.
+- O acesso do dono usa `X-Session-Token`, devolvido na criação da sessão.
+  Apenas o resumo SHA-256 desse token é persistido. O perfil autenticado
+  exige também um token do emissor configurado.
   `X-Admin-Token` (`VpnControl:AdminToken`) permite leitura/revogação
   administrativa.
 

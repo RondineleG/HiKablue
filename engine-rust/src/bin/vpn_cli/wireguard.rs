@@ -1,16 +1,24 @@
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsStr,
     fmt,
+    fs::{self, File, OpenOptions},
     io::Write,
     net::{Ipv4Addr, SocketAddr},
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     str::FromStr,
+    sync::Arc,
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+#[path = "wireguard_full.rs"]
+mod full;
+pub(super) use full::Profile as FullProfile;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SplitRoute {
@@ -142,77 +150,52 @@ pub(super) fn validate_peer(peer: &Peer, expected: SocketAddr) -> Result<()> {
 
 // coverage: lab-only begin — kernel interface creation and cleanup require
 // CAP_NET_ADMIN and are exercised by the isolated WireGuard session lab.
-pub(super) struct Link {
+pub(super) struct Ownership {
     name: String,
     namespace: Option<String>,
-    alias: String,
-    installed: bool,
+    state: PathBuf,
+    _lock: File,
 }
 
-impl Link {
-    pub(super) fn start(
+impl Ownership {
+    pub(super) fn acquire(
+        state_dir: &Path,
         name: &str,
         namespace: Option<&str>,
-        route: SplitRoute,
-        virtual_ip: Ipv4Addr,
-        mtu: u16,
-        pair: &KeyPair,
-        peer: &Peer,
-    ) -> Result<Self> {
-        let mut link = Self {
+    ) -> Result<Arc<Self>> {
+        super::ensure_private_directory(state_dir)?;
+        let namespace_label = namespace
+            .map(|value| format!("netns-{value}"))
+            .unwrap_or_else(|| "current".to_owned());
+        let state = state_dir.join(format!("wireguard-{namespace_label}@{name}.owner"));
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(state.with_extension("lock"))?;
+        lock.try_lock()
+            .context("another vpn-cli owns this WireGuard interface")?;
+        let ownership = Arc::new(Self {
             name: name.into(),
             namespace: namespace.map(str::to_owned),
-            alias: format!("hikablue-wireguard-client:{}", Uuid::new_v4()),
-            installed: false,
+            state,
+            _lock: lock,
+        });
+        let previous = match fs::read_to_string(&ownership.state) {
+            Ok(value) => Some(serde_json::from_str::<Record>(&value)?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error).context("read WireGuard ownership record"),
         };
-        run(
-            link.command("ip")
-                .args(["link", "add", "dev", name, "type", "wireguard"]),
-            None,
-        )?;
-        if let Err(error) = run(
-            link.command("ip")
-                .args(["link", "set", "dev", name, "alias", &link.alias]),
-            None,
-        ) {
-            let _ = run(
-                link.command("ip").args(["link", "delete", "dev", name]),
-                None,
-            );
-            return Err(error);
+        if let Some(record) = previous {
+            ownership.restore(&record)?;
+            fs::remove_file(&ownership.state)?;
+        } else if ownership.link_state(&ownership.name)?.is_some() {
+            bail!("WireGuard interface already belongs to another owner");
         }
-        link.installed = true;
-        run(
-            link.command("wg").args([
-                "set",
-                name,
-                "private-key",
-                "/dev/stdin",
-                "peer",
-                &peer.public_key,
-                "endpoint",
-                &peer.endpoint.to_string(),
-                "allowed-ips",
-                &route.to_string(),
-            ]),
-            Some(&pair.private),
-        )?;
-        run(
-            link.command("ip")
-                .args(["address", "add", &format!("{virtual_ip}/32"), "dev", name]),
-            None,
-        )?;
-        run(
-            link.command("ip")
-                .args(["link", "set", "dev", name, "mtu", &mtu.to_string(), "up"]),
-            None,
-        )?;
-        run(
-            link.command("ip")
-                .args(["route", "add", &route.to_string(), "dev", name]),
-            None,
-        )?;
-        Ok(link)
+        Ok(ownership)
     }
 
     fn command(&self, program: &str) -> Command {
@@ -225,27 +208,203 @@ impl Link {
         }
     }
 
+    fn link_state(&self, name: &str) -> Result<Option<LinkState>> {
+        let links: Vec<LinkState> = serde_json::from_slice(&run(
+            self.command("ip").args(["-j", "-d", "link", "show"]),
+            None,
+        )?)?;
+        Ok(links.into_iter().find(|link| link.ifname == name))
+    }
+
+    fn delete_interface(&self, name: &str) -> Result<()> {
+        run(
+            self.command("ip").args(["link", "delete", "dev", name]),
+            None,
+        )?;
+        Ok(())
+    }
+
+    fn remove_interfaces(&self, alias: &str) -> Result<()> {
+        let staging = staging_name(alias)?;
+        if let Some(link) = self.link_state(&staging)? {
+            if link.linkinfo.as_ref().map(|info| info.info_kind.as_str()) != Some("wireguard")
+                || link.ifalias.as_deref().is_some_and(|value| value != alias)
+            {
+                bail!("WireGuard staging interface ownership changed");
+            }
+            self.delete_interface(&staging)?;
+        }
+        if let Some(link) = self.link_state(&self.name)? {
+            if link.ifalias.as_deref() != Some(alias) {
+                bail!("WireGuard interface ownership changed");
+            }
+            self.delete_interface(&self.name)?;
+        }
+        Ok(())
+    }
+    fn restore(&self, record: &Record) -> Result<()> {
+        if let Some(profile) = &record.full {
+            full::restore(self, &record.alias, profile)
+        } else {
+            self.remove_interfaces(&record.alias)
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct Record {
+    alias: String,
+    full: Option<FullProfile>,
+}
+
+#[derive(Deserialize)]
+struct LinkState {
+    ifname: String,
+    ifalias: Option<String>,
+    linkinfo: Option<LinkInfo>,
+}
+
+#[derive(Deserialize)]
+struct LinkInfo {
+    info_kind: String,
+}
+
+fn staging_name(value: &str) -> Result<String> {
+    let id = value
+        .strip_prefix("hikablue-wireguard-client:")
+        .context("invalid WireGuard ownership record")?;
+    let token = Uuid::parse_str(id)?.simple().to_string();
+    Ok(format!("hks{}", &token[..12]))
+}
+
+pub(super) struct Link {
+    ownership: Arc<Ownership>,
+    record: Record,
+    peer_key: Option<String>,
+    installed: bool,
+}
+
+pub(super) enum Routing<'a> {
+    Split(SplitRoute),
+    Full(&'a FullProfile),
+}
+
+impl Link {
+    pub(super) fn start(
+        ownership: &Arc<Ownership>,
+        routing: Routing<'_>,
+        virtual_ip: Ipv4Addr,
+        mtu: u16,
+        pair: &KeyPair,
+        peer: &Peer,
+    ) -> Result<Self> {
+        let name = ownership.name.as_str();
+        let alias = format!("hikablue-wireguard-client:{}", Uuid::new_v4());
+        let (allowed_ips, full_profile) = match routing {
+            Routing::Split(route) => (route.to_string(), None),
+            Routing::Full(profile) => {
+                full::preflight(ownership, &alias)?;
+                ("0.0.0.0/0".into(), Some(profile.clone()))
+            }
+        };
+        let mut link = Self {
+            ownership: Arc::clone(ownership),
+            record: Record {
+                alias,
+                full: full_profile,
+            },
+            peer_key: None,
+            installed: false,
+        };
+        let staging = staging_name(&link.record.alias)?;
+        super::write_private_new_file(&ownership.state, &serde_json::to_vec(&link.record)?)?;
+        run(
+            ownership
+                .command("ip")
+                .args(["link", "add", "name", &staging, "type", "wireguard"]),
+            None,
+        )?;
+        link.installed = true;
+        run(
+            ownership.command("ip").args([
+                "link",
+                "set",
+                "dev",
+                &staging,
+                "alias",
+                &link.record.alias,
+                "name",
+                name,
+            ]),
+            None,
+        )?;
+        link.configure_peer(pair, peer, &allowed_ips)?;
+        run(
+            ownership.command("ip").args([
+                "address",
+                "add",
+                &format!("{virtual_ip}/32"),
+                "dev",
+                name,
+            ]),
+            None,
+        )?;
+        run(
+            ownership.command("ip").args([
+                "link",
+                "set",
+                "dev",
+                name,
+                "mtu",
+                &mtu.to_string(),
+                "up",
+            ]),
+            None,
+        )?;
+        if let Some(profile) = &link.record.full {
+            full::install(ownership, &link.record.alias, profile)?;
+        } else {
+            run(
+                ownership
+                    .command("ip")
+                    .args(["route", "add", &allowed_ips, "dev", name]),
+                None,
+            )?;
+        }
+        Ok(link)
+    }
+
+    fn configure_peer(&mut self, pair: &KeyPair, peer: &Peer, allowed_ips: &str) -> Result<()> {
+        let mut command = self.ownership.command("wg");
+        command.args(["set", &self.ownership.name, "private-key", "/dev/stdin"]);
+        if let Some(previous) = &self.peer_key {
+            if previous != &peer.public_key {
+                command.args(["peer", previous, "remove"]);
+            }
+        }
+        command.args([
+            "peer",
+            &peer.public_key,
+            "endpoint",
+            &peer.endpoint.to_string(),
+            "allowed-ips",
+            allowed_ips,
+        ]);
+        run(&mut command, Some(&pair.private))?;
+        self.peer_key = Some(peer.public_key.clone());
+        Ok(())
+    }
+
+    pub(super) fn refresh_full_peer(&mut self, pair: &KeyPair, peer: &Peer) -> Result<()> {
+        self.configure_peer(pair, peer, "0.0.0.0/0")
+    }
+
     pub(super) fn stop(&mut self) -> Result<()> {
         if !self.installed {
             return Ok(());
         }
-        #[derive(Deserialize)]
-        struct LinkState {
-            ifname: String,
-            ifalias: Option<String>,
-        }
-        let links: Vec<LinkState> =
-            serde_json::from_slice(&run(self.command("ip").args(["-j", "link", "show"]), None)?)?;
-        if let Some(link) = links.iter().find(|link| link.ifname == self.name) {
-            if link.ifalias.as_deref() != Some(self.alias.as_str()) {
-                bail!("WireGuard interface ownership changed");
-            }
-            run(
-                self.command("ip")
-                    .args(["link", "delete", "dev", &self.name]),
-                None,
-            )?;
-        }
+        self.ownership.restore(&self.record)?;
+        fs::remove_file(&self.ownership.state)?;
         self.installed = false;
         Ok(())
     }

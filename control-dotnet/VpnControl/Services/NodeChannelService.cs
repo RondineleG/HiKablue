@@ -23,7 +23,8 @@ public sealed class NodeChannelService(
     ControlDbContext db,
     NodeStreamRegistry streams,
     NodeRegistry nodeRegistry,
-    ILogger<NodeChannelService> logger) : EdgeOrchestrator.EdgeOrchestratorBase
+    ILogger<NodeChannelService> logger,
+    IConfiguration? configuration = null) : EdgeOrchestrator.EdgeOrchestratorBase
 {
     private const int MaxNodes = 1024;
 
@@ -121,6 +122,18 @@ public sealed class NodeChannelService(
         CancellationToken ct, string? streamEpoch = null)
     {
         var wireGuard = register.Wireguard;
+        var pools = configuration is null ? null : NodeAddressPools.Read(configuration);
+        IPNetwork? configuredPool = null;
+        if (pools is { Count: > 0 })
+        {
+            if (!pools.TryGetValue(nodeId, out var pool) ||
+                (wireGuard is not null && !NodeAddressPools.MatchesInterface(pool, wireGuard.TunnelCidr)))
+            {
+                throw new RpcException(new Status(StatusCode.FailedPrecondition,
+                    "node must register the interface address and prefix for its configured IPv4 pool"));
+            }
+            configuredPool = pool;
+        }
         if (wireGuard is not null &&
             (!SessionProvisioning.IsWireGuardPublicKey(wireGuard.PublicKey) ||
              !IPEndPoint.TryParse(wireGuard.Endpoint, out var endpoint) ||
@@ -139,6 +152,16 @@ public sealed class NodeChannelService(
         var nodeRow = await db.Nodes
             .FromSql($"SELECT * FROM nodes WHERE node_id = {nodeId} FOR UPDATE")
             .FirstOrDefaultAsync(ct);
+        if (nodeRow is not null && configuredPool is { } addressPool)
+        {
+            var leases = await db.IpLeases.AsNoTracking().Where(lease => lease.NodeId == nodeId)
+                .Select(lease => lease.Address).ToListAsync(ct);
+            if (leases.Any(lease => !addressPool.Contains(lease)))
+            {
+                throw new RpcException(new Status(StatusCode.FailedPrecondition,
+                    "drain the node's existing leases before changing its IPv4 pool"));
+            }
+        }
         if (streamEpoch is not null && !streams.IsLatestPrepared(nodeId, streamEpoch))
         {
             throw new RpcException(new Status(StatusCode.Aborted,

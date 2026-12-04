@@ -106,4 +106,17 @@ if bash "$repo_root/deploy/debian/provision-credentials.sh" \
     exit 1
 fi
 
+for name in node.crt node.key wireguard.key; do
+    printf 'synthetic-%s\n' "$name" >"$tmp/source/$name"
+    chmod 0600 "$tmp/source/$name"
+done
+bash "$repo_root/deploy/debian/provision-credentials.sh" \
+    --role wireguard --source-dir "$tmp/source" --root "$tmp/root" >/dev/null
+wireguard="$tmp/root/etc/hikablue/credentials/wireguard/current"
+for name in lab-ca.crt node.crt node.key wireguard.key; do
+    [ "$(cat "$wireguard/$name")" = "encrypted:$name" ]
+    [ "$(stat -c %a "$wireguard/$name")" = 600 ]
+done
+[ ! -e "$wireguard/connection-string" ]
+
 echo "PASS: credentials are encrypted, rotated atomically, and safely rolled back"

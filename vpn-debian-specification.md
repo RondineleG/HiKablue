@@ -26,6 +26,8 @@ flowchart LR
     G -->|Unix socket| R["Rust engine on the node"]
     C -->|UDP| R
     R -->|TUN| K["Node kernel"]
+    G -->|WireGuard peer configuration| W["Kernel WireGuard on the node"]
+    C -->|WireGuard over UDP| W
 ```
 
 Use a monorepo with `proto/`, `engine-rust/`, `agent-go/`, `control-dotnet/`, `deploy/debian/`, and `tests/e2e/`. Start with one ASP.NET Core project and one test project. Extract separate domain and data projects when the complexity warrants it. In Rust, start with binaries and a library in the same package. Pin the lab toolchain versions and document how to regenerate the Protobuf code.
@@ -260,9 +262,27 @@ The split tunnel passed in independent Linux network namespaces and across
 two kernels, with the node on a Debian 13 host and the client in a Debian 13
 QEMU VM on an isolated Ethernet link. The second test verified a handshake,
 split routing, bidirectional HTTP traffic, confirmed revocation, lease
-release, and interface cleanup. DNS, IPv6 policy, NAT, MSS clamping, and
-default-route behavior need separate acceptance evidence for the full-tunnel
-profile.
+release, and interface cleanup.
+
+The full-tunnel implementation uses IPv4 policy routing with explicit
+transport and control exceptions, a per-link DNS resolver and an outbound
+IPv6 block. The WireGuard node owns its forwarding and translation rules.
+The session lab exercises TCP MSS and the UDP payload limit separately.
+Use the WireGuard systemd profile to validate packaged upgrade and rollback.
+Authentication uses a configured OpenID Connect issuer, and authenticated
+deployments use disjoint per-node IPv4 pools. Operational acceptance on
+the intended networks requires approval and addresses for those networks.
+[Chapter 7](book/en/ch07-full-tunnel-operation.md)
+
+| Requirement | Implementation | Acceptance evidence |
+|---|---|---|
+| Default route with transport and control exceptions, DNS, and IPv6 policy | [Client routing policy](engine-rust/src/bin/vpn_cli/wireguard_full.rs) | `tests/lab/session-e2e.sh --wireguard-full` checks the original endpoint path, DNS answers and bypass attempts, IPv6, and restored routing |
+| Scoped egress, NAT, client isolation, and MSS | [Node forwarding rules](agent-go/wireguard_forwarding.go) | The full lab observes the egress source address, a peer-forwarding drop, and both MSS clamps under a TCP transfer with ICMP filtered |
+| UDP boundary | [Full-tunnel lab](tests/lab/wireguard-full.sh) | The client sends and receives 1372 bytes with IPv4 fragmentation disabled and rejects a larger datagram |
+| Packaged deployment | [WireGuard systemd unit](deploy/debian/systemd/hikablue-wireguard.service) | The [Debian 13 VM](deploy/debian/README.md#wireguard-systemd-profile) passed installation, upgrade, and rollback with WireGuard HTTP, revocation, and cleanup |
+| Cleanup, client probe, and node counters | [Client interface ownership](engine-rust/src/bin/vpn_cli/wireguard.rs), [client manager](engine-rust/src/bin/vpn-cli.rs), [node backend](agent-go/wireguard.go) | The full lab verified the probe result, reported counters, backend restart without removing the DNS block, forced-exit recovery, and preserved unrelated tables |
+| Authenticated ownership and per-node pools | [User identity](control-dotnet/VpnControl/Security/SessionIdentity.cs), [node address pools](control-dotnet/VpnControl/Services/NodeAddressPools.cs) | The [HTTP test](control-dotnet/VpnControl.Tests/SessionHttpTests.cs) exercises discovery, signed access tokens, and leases on two nodes |
+| Deployment network | [Target-network procedure](deploy/debian/README.md#wireguard-target-network-acceptance) | Awaiting validation on the authorized target network |
 
 ## References
 

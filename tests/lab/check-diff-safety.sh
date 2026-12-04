@@ -34,7 +34,8 @@ done
 mapfile -t changed_files < <(git diff --name-only "$base" "$head")
 
 # Forbidden patterns (grep -E) scanned in added lines. Network mutations are
-# exempt in lab-owned and doc files; secrets are scanned everywhere.
+# exempt in lab-owned files, documentation, and the two modules that own
+# the opt-in WireGuard network profiles. Secrets are scanned everywhere.
 net_patterns='iptables|(^|[^a-z])nft(ables)?[^a-z]|ip route (add|del|replace|change)[^|]*\bdefault\b|net\.ipv4\.ip_forward'
 sec_patterns='BEGIN [A-Z ]*PRIVATE KEY|(password|passwd|secret|api_?key|token)[[:space:]]*=[[:space:]]*["'"'"'][^"'"'"']+'
 
@@ -43,7 +44,9 @@ while IFS= read -r file; do
     [ -z "$file" ] && continue
     scan="$sec_patterns"
     case "$file" in
-        deploy/debian/*|tests/lab/*|book/*|*.md) ;; # secrets only
+        deploy/debian/*|tests/lab/*|tests/deploy/systemd-upgrade.test.sh|book/*|*.md|\
+        agent-go/wireguard_forwarding.go|agent-go/wireguard_forwarding_test.go|\
+        engine-rust/src/bin/vpn_cli/wireguard_full.rs) ;; # secrets only
         *) scan="$sec_patterns|$net_patterns" ;;
     esac
     if ! added="$(git diff --unified=0 "$base" "$head" -- "$file")"; then

@@ -9,6 +9,38 @@ CA_PATH="$CREDENTIALS_DIRECTORY/lab-ca.crt"
 CERT_PATH="$CREDENTIALS_DIRECTORY/node.crt"
 KEY_PATH="$CREDENTIALS_DIRECTORY/node.key"
 
+profile=${1:-lab}
+case "$profile" in
+    lab)
+        set -- -metrics-sock /run/hikablue-engine/engine.sock \
+            -control-sock /run/hikablue-engine/control.sock
+        ;;
+    wireguard)
+        : "${WIREGUARD_INTERFACE:?set WIREGUARD_INTERFACE in /etc/hikablue/agent.env}"
+        : "${WIREGUARD_CIDR:?set WIREGUARD_CIDR in /etc/hikablue/agent.env}"
+        : "${WIREGUARD_ENDPOINT:?set WIREGUARD_ENDPOINT in /etc/hikablue/agent.env}"
+        : "${RUNTIME_DIRECTORY:?WireGuard runtime directory is unavailable}"
+        umask 077
+        # systemd may expose its decrypted input as a group-readable
+        # credential. Stage the key in the service-owned runtime directory.
+        temporary_key=$(mktemp "$RUNTIME_DIRECTORY/wireguard-key.XXXXXX")
+        trap 'rm -f -- "$temporary_key"' EXIT
+        install -m 0600 "$CREDENTIALS_DIRECTORY/wireguard.key" "$temporary_key"
+        mv -T -- "$temporary_key" "$RUNTIME_DIRECTORY/wireguard.key"
+        trap - EXIT
+        set -- -wireguard-interface "$WIREGUARD_INTERFACE" -wireguard-cidr "$WIREGUARD_CIDR" \
+            -wireguard-endpoint "$WIREGUARD_ENDPOINT" \
+            -wireguard-private-key "$RUNTIME_DIRECTORY/wireguard.key"
+        if [ -n "${WIREGUARD_EGRESS:-}" ]; then
+            set -- "$@" -wireguard-egress "$WIREGUARD_EGRESS"
+        fi
+        ;;
+    *)
+        echo "unknown HiKablue agent profile: $profile" >&2
+        exit 2
+        ;;
+esac
+
 exec /opt/hikablue/current/bin/vpn-agent -serve \
     -orchestrator "$CONTROL_ORCHESTRATOR" \
     -ca "$CA_PATH" \
@@ -16,6 +48,4 @@ exec /opt/hikablue/current/bin/vpn-agent -serve \
     -key "$KEY_PATH" \
     -node-id "$NODE_ID" \
     -agent-version "${AGENT_VERSION:-unknown}" \
-    -metrics-sock /run/hikablue-engine/engine.sock \
-    -control-sock /run/hikablue-engine/control.sock \
-    -state-dir /var/lib/hikablue/agent-state
+    -state-dir /var/lib/hikablue/agent-state "$@"

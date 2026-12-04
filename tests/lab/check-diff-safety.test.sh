@@ -57,6 +57,9 @@ case_run "credential in lab file is still blocked"    1 "tests/lab/x.sh"      "p
 case_run "iptables in markdown doc is allowed"        0 "doc.md"              "Next phase will use iptables for NAT"
 case_run "ip route inside lab dir is allowed"         0 "tests/lab/r.sh"      "ip route add default via 10.80.0.1"
 case_run "iptables inside deploy dir is allowed"      0 "deploy/debian/s.sh"  "iptables -A FORWARD -j ACCEPT"
+case_run "WireGuard forwarding module can use nft"    0 "agent-go/wireguard_forwarding.go" "nft list tables"
+case_run "other Go code cannot use nft"               1 "agent-go/unrelated.go" "nft list tables"
+case_run "WireGuard policy still scans credentials"   1 "engine-rust/src/bin/vpn_cli/wireguard_full.rs" "password = \"fixture\""
 case_run "clean code change passes"                   0 "src.rs"              "fn main() {}"
 case_run "unrelated token word in docs passes"        0 "guide.md"            "token semantics are explained here"
 

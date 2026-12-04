@@ -14,6 +14,8 @@
 #   tests/lab/session-e2e.sh                    normal revocation acceptance
 #   tests/lab/session-e2e.sh --two-cli          revocation with two vpn-cli managers
 #   tests/lab/session-e2e.sh --wireguard        IPv4 split tunnel with kernel WireGuard
+#   tests/lab/session-e2e.sh --wireguard-forwarding  WireGuard egress rules and NAT
+#   tests/lab/session-e2e.sh --wireguard-full        WireGuard routing, DNS, IPv6 and recovery
 #   tests/lab/session-e2e.sh --drop             gRPC interruption/reconciliation
 #   tests/lab/session-e2e.sh --expire-restart   local expiry across agent restart
 #   tests/lab/session-e2e.sh --engine-restart   same-session client rekey
@@ -29,16 +31,31 @@ cd "$repo_root"
 MODE=normal
 SUPERVISE_A=0
 REKEY_A=0
+WG_FORWARDING=0
+WG_FULL=0
 case "${1:-normal}" in
     normal|--normal) MODE=normal ;;
     --two-cli|--wireguard) MODE=${1#--}; SUPERVISE_A=1 ;;
+    --wireguard-forwarding) MODE=wireguard; SUPERVISE_A=1; WG_FORWARDING=1 ;;
+    --wireguard-full) MODE=wireguard; SUPERVISE_A=1; WG_FORWARDING=1; WG_FULL=1 ;;
     --drop) MODE=drop ;;
     --expire-restart) MODE=expire-restart ;;
     --engine-restart|--database-restore) MODE=${1#--}; SUPERVISE_A=1; REKEY_A=1 ;;
-    *) echo "usage: $0 [--two-cli|--wireguard|--drop|--expire-restart|--engine-restart|--database-restore]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--two-cli|--wireguard|--wireguard-forwarding|--wireguard-full|--drop|--expire-restart|--engine-restart|--database-restore]" >&2; exit 2 ;;
 esac
 if [ "$MODE" = wireguard ] && ! command -v wg >/dev/null; then
     echo "wireguard-tools and kernel WireGuard support are required" >&2
+    exit 1
+fi
+if [ "$WG_FULL" = 1 ]; then
+    for tool in resolvectl dbus-daemon dnsmasq dig iperf3 unshare; do
+        command -v "$tool" >/dev/null || { echo "$tool is required for the WireGuard full-tunnel scenario" >&2; exit 1; }
+    done
+    # shellcheck source=tests/lab/wireguard-full.sh
+    . tests/lab/wireguard-full.sh
+fi
+if [ "$WG_FORWARDING" = 1 ] && ! command -v nft >/dev/null; then
+    echo "nftables is required for the WireGuard forwarding scenario" >&2
     exit 1
 fi
 
@@ -199,7 +216,11 @@ wait_for 10 psql_lab "select 1" || fail "temporary PostgreSQL did not start"
 log "lab PKI"
 tests/lab/gen-lab-pki.sh init "$RUN_DIR/pki" >/dev/null
 tests/lab/gen-lab-pki.sh issue "$RUN_DIR/pki" exit-node >/dev/null
-tests/lab/gen-lab-pki.sh issue-server "$RUN_DIR/pki" >/dev/null
+if [ "$WG_FULL" = 1 ]; then
+    tests/lab/gen-lab-pki.sh issue-server "$RUN_DIR/pki" 192.168.50.1 >/dev/null
+else
+    tests/lab/gen-lab-pki.sh issue-server "$RUN_DIR/pki" >/dev/null
+fi
 chmod 644 "$RUN_DIR/pki/server/server.crt"
 chmod 600 "$RUN_DIR/pki/server/server.key"
 mkdir -p "$RUN_DIR/agent-state"
@@ -236,6 +257,9 @@ lab_as_root ip link set "$SVC_PEER_IF" netns "$NS_SVC"
 lab_as_root ip netns exec "$NS_EXIT" ip link set "$SVC_HOST_IF" up
 lab_as_root ip netns exec "$NS_EXIT" ip addr add 192.168.100.1/24 dev "$SVC_HOST_IF"
 lab_as_root ip netns exec "$NS_EXIT" sysctl -q net.ipv4.ip_forward=1
+if [ "$WG_FORWARDING" = 1 ]; then
+    lab_as_root ip netns exec "$NS_EXIT" nft add table ip hk_lab_unrelated
+fi
 lab_as_root ip netns exec "$NS_EXIT" ip route add 10.80.1.100/32 via 192.168.100.2
 lab_as_root ip netns exec "$NS_SVC" ip link set "$SVC_PEER_IF" up
 lab_as_root ip netns exec "$NS_SVC" ip addr add 192.168.100.2/24 dev "$SVC_PEER_IF"
@@ -322,6 +346,10 @@ start_agent() {
         -node-id exit-node -state-dir "$RUN_DIR/agent-state")
     if [ "$MODE" = wireguard ]; then
         wg genkey > "$RUN_DIR/node-wireguard.key"
+        rm -f "$RUN_DIR/wireguard-agent.pid"
+        if [ "$WG_FORWARDING" = 1 ]; then
+            flags+=(-wireguard-egress "$SVC_HOST_IF")
+        fi
         lab_as_root sh -c 'pidfile=$1; shift; echo "$$" >"$pidfile"; exec "$@"' \
             sh "$RUN_DIR/wireguard-agent.pid" "$AGENT" "${flags[@]}" \
             -wireguard-interface hkwg0 -wireguard-cidr 10.80.1.1/24 \
@@ -441,19 +469,28 @@ start_client_supervisor() {
     local log_file="$RUN_DIR/$tag-cli.log"
     local session_id token manager_pid_file manager_pid metrics_sock engine_pid_file
     local transport=(--peer 10.80.1.1 --tun-prefix 24 --engine "$ENGINE")
+    local launch=(lab_as_root)
+    local namespace=(--netns "$ns")
+    local control_url=$CTRL_URL
     if [ "$MODE" = wireguard ]; then
         transport=(--wireguard-route 10.80.1.100/32)
     fi
+    if [ "$WG_FULL" = 1 ] && [ "$ns" = "$NS_A" ]; then
+        launch=(full_client_namespace stub)
+        namespace=()
+        control_url=$LAB_FULL_CTRL_URL
+        transport=(--wireguard-full --wireguard-dns 10.80.1.100 --wireguard-probe 10.80.1.100:8080)
+    fi
 
-    lab_as_root "$VPN_CLI" \
-        --control-url "$CTRL_URL" \
+    "${launch[@]}" "$VPN_CLI" \
+        --control-url "$control_url" \
         --node-id exit-node \
         --subject "$subject" \
         --ca-cert "$RUN_DIR/pki/ca/ca.crt" \
         --remote 192.168.50.1:51820 \
         "${transport[@]}" \
         --tun-name tun0 \
-        --netns "$ns" \
+        "${namespace[@]}" \
         --state-dir "$state_dir" \
         --session-info "$info_file" \
         >"$log_file" 2>&1 &
@@ -482,6 +519,12 @@ start_client_supervisor() {
     if [ "$MODE" = wireguard ]; then
         wait_for_tenths 100 lab_as_root ip -n "$ns" link show dev tun0 ||
             fail "$tag WireGuard interface did not start"
+        if [ "$WG_FULL" = 1 ] && [ "$ns" = "$NS_A" ]; then
+            wait_for 10 full_dns_ready || {
+                cat "$log_file" >&2
+                fail "WireGuard full-tunnel DNS did not start"
+            }
+        fi
         return
     fi
     engine_pid_file="$state_dir/$session_id/engine.pid"
@@ -640,6 +683,9 @@ verify_wireguard_override() {
 }
 
 log "direct-path probe before tunnel"
+if [ "$WG_FULL" = 1 ]; then
+    full_prepare
+fi
 if curl_client "$NS_A" >/dev/null; then
     fail "test service is reachable without the tunnel"
 fi
@@ -708,8 +754,10 @@ if [ "$MODE" = wireguard ]; then
     for client_link in "$NS_A:$A_PEER_IF" "$NS_B:$B_PEER_IF"; do
         client_ns=${client_link%:*}
         underlay_interface=${client_link#*:}
-        [ -z "$(lab_as_root ip -n "$client_ns" -4 route show default)" ] ||
-            fail "WireGuard client installed a default route"
+        if [ "$WG_FULL" = 0 ] || [ "$client_ns" != "$NS_A" ]; then
+            [ -z "$(lab_as_root ip -n "$client_ns" -4 route show default)" ] ||
+                fail "split-tunnel client installed a default route"
+        fi
         lab_as_root ip -n "$client_ns" -4 route get 192.168.50.1 | grep -Fq "dev $underlay_interface" ||
             fail "the WireGuard endpoint route left the lab underlay"
         lab_as_root ip -n "$client_ns" -4 route get 10.80.1.100 | grep -Fq 'dev tun0' ||
@@ -724,8 +772,26 @@ if [ "$MODE" = wireguard ]; then
     lab_as_root ip netns exec "$NS_EXIT" wg show hkwg0 transfer |
         awk '$2 > 0 && $3 > 0 {count++} END {exit count != 2}' ||
         fail "the WireGuard node did not observe bidirectional traffic for each client"
-    echo "  OBSERVED: two WireGuard handshakes and HTTP over split routes with public-key-only provisioning"
+    wireguard_metrics_available() {
+        api -H "X-Admin-Token: $ADMIN_TOKEN" "$CTRL_URL/v1/nodes" |
+            jq -e '.data[] | select(.nodeId == "exit-node") | .metrics |
+                .peers == 2 and .rx_bytes > 0 and .tx_bytes > 0'
+    }
+    wait_for 10 wireguard_metrics_available || fail "WireGuard counters did not reach the control plane"
+    if [ "$WG_FORWARDING" = 1 ]; then
+        [ "$(grep -cE '^192\.168\.100\.1 .*GET /' "$RUN_DIR/http.log")" -ge 2 ] ||
+            fail "the service did not receive WireGuard requests using the exit egress address"
+        echo "  OBSERVED: WireGuard egress masqueraded both clients and published their aggregate counters"
+    fi
+    echo "  OBSERVED: two WireGuard handshakes and HTTP with public-key-only provisioning"
+    if [ "$WG_FULL" = 1 ]; then
+        full_verify
+        full_verify_mtu
+    fi
     verify_wireguard_override
+    if [ "$WG_FULL" = 1 ]; then
+        full_verify_backend_refresh
+    fi
 fi
 
 if [ "$REKEY_A" = 1 ]; then
@@ -988,15 +1054,26 @@ else
         echo "  OBSERVED: RevokePeer was sent; gRPC was interrupted before application/ACK was proven"
     fi
     sleep 0.5
-    STATUS=$(session_status "$A_ID" alice "$A_TOKEN")
-    LEASES=$(lease_count "$A_ID")
     if [ "$MODE" = drop ]; then
+        STATUS=$(session_status "$A_ID" alice "$A_TOKEN")
+        LEASES=$(lease_count "$A_ID")
         [ "$STATUS" = revoking ] || fail "drop scenario: A is $STATUS before reconciliation, expected revoking"
         [ "$LEASES" = 1 ] || fail "drop scenario: A lease count is $LEASES before ACK, expected 1"
         echo "  OBSERVED: command was sent, lease remains reserved until node ACK"
     else
+        # A fenced ACK commits status, the outbox row, and lease removal
+        # together. Read them from the same PostgreSQL snapshot.
+        IFS='|' read -r STATUS LEASES ACKED < <(psql_lab "
+            select lower(s.status),
+                (select count(*) from ip_leases where session_id = s.session_id),
+                exists (
+                    select 1 from outbox where command_type='RevokePeer' and status='acked'
+                      and payload->>'session_id' = s.session_id::text)
+            from sessions s where s.session_id='$A_ID'")
         [ "$STATUS" = revoking ] || [ "$STATUS" = revoked ] || fail "unexpected A status $STATUS during revocation"
-        [ "$LEASES" = 1 ] || [ "$STATUS" = revoked ] || fail "A lease released before node confirmation"
+        if [ "$LEASES" = 0 ] && { [ "$STATUS" != revoked ] || [ "$ACKED" != t ]; }; then
+            fail "A lease released before node confirmation"
+        fi
     fi
 
     if [ "$MODE" != drop ] && curl_client "$NS_A" >/dev/null; then
@@ -1047,13 +1124,23 @@ fi
 
 log "forwarding metrics"
 if [ "$MODE" = wireguard ]; then
+    if [ "$WG_FULL" = 1 ]; then
+        full_verify_restored
+        full_verify_crash_recovery
+    fi
     lab_as_root ip netns exec "$NS_EXIT" wg show hkwg0 transfer
     stop_root_owned_pid "$WG_AGENT_PID" TERM || fail "WireGuard agent did not exit"
     if lab_as_root ip -n "$NS_EXIT" link show dev hkwg0 >/dev/null 2>&1; then
         fail "the agent left its WireGuard interface installed"
     fi
+    if [ "$WG_FORWARDING" = 1 ]; then
+        [ "$(lab_as_root ip netns exec "$NS_EXIT" nft -j list tables |
+            jq -r '.nftables[] | select(.table) | .table.name')" = hk_lab_unrelated ] ||
+            fail "the agent failed to remove its table or changed the unrelated table"
+    fi
     echo "  OBSERVED: the WireGuard agent removed its owned interface on exit"
 else
     "$AGENT" --metrics-sock "$RUN_DIR/server-metrics.sock" | tee "$RUN_DIR/server-metrics.json"
 fi
-echo "session-e2e ($MODE): PASS"
+scenario=${1:-normal}
+echo "session-e2e (${scenario#--}): PASS"
