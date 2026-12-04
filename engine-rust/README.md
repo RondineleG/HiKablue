@@ -1,9 +1,10 @@
 # vpn-engine — Phase 1 raw TUN ↔ UDP forwarder
 
-`vpn-engine` moves raw IPv4 packets between a Linux TUN interface and a UDP socket.
-It is the experimental engine from `vpn-debian-specification.md` milestone 2 (TUN),
-restricted to **test traffic in an isolated, authorized lab**. There is no
-encryption, authentication, NAT, or default-route handling in this phase.
+This guide documents the raw IPv4 TUN and UDP exercise from milestone 2.
+Use synthetic traffic in an isolated lab. For authenticated multi-peer
+traffic and provisioning in later milestones, see the
+[data-plane chapter](../book/en/ch04-data-plane-crypto.md) and the
+[session lab](../tests/lab/session-e2e.md).
 
 ## Build
 

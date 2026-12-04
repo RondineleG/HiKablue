@@ -62,15 +62,15 @@ legíveis pelos serviços; os arquivos de ambiente continuam root em modo
 
 Upgrade usa o mesmo comando com uma versão nova. O destino anterior fica em
 `/opt/hikablue/previous`. `deploy/debian/rollback.sh` devolve `current` para
-esse destino. Rollback de binários é separado do banco: PostgreSQL não é
-versionado por esses scripts; uma migration irreversível exige backup ou
-migration reversa testada.
+esse destino e restaura as units systemd da release anterior. Confira o ambiente e as credenciais antes de reiniciar. Para mudanças de schema, siga o procedimento de backup e restauração do PostgreSQL.
 
 A prova offline é [`tests/deploy/install-rollback.test.sh`](../../tests/deploy/install-rollback.test.sh).
 Ela usa uma raiz temporária, comprova idempotência, preserva configuração do
 operador, verifica permissões legíveis pelos serviços sob umask restritiva,
-atualiza `v1`→`v2`, reverte e rejeita release ausente. Não cria
-usuários nem toca rotas, firewall ou serviços do host.
+atualiza de `v1` para `v2` e reverte. Ela verifica que uma unit ausente ou um
+diretório no destino de uma unit preserva a release ativa e as units
+instaladas. O teste roda na raiz temporária sem usar usuários, rotas, regras
+de firewall ou serviços do host.
 
 ## systemd como supervisor
 
@@ -562,7 +562,7 @@ isolado é `tests/lab/session-e2e.sh --database-restore`.
 | Requisito | Código / documento | Verificação |
 |---|---|---|
 | instalação Debian repetível | `deploy/debian/build-release.sh`, `install.sh` | `tests/deploy/install-rollback.test.sh` |
-| upgrade e rollback binário | `deploy/debian/rollback.sh` | mesmo teste offline |
+| upgrade e rollback de binários e units | `deploy/debian/rollback.sh` | mesmo teste offline |
 | ownership de serviços | `deploy/debian/systemd/`, `service-scripts/` | sintaxe shell/revisão estática + verificação real dos sockets sob systemd |
 | rekey da mesma sessão após reinício do backend | `control-dotnet/VpnControl/Services/NodeChannelService.cs`, `control-dotnet/VpnControl/Services/SessionProvisioning.cs`, `engine-rust/src/bin/vpn-cli.rs` | `BackendRestartRekeysSessionsAfterConfirmedEmptyStateAndKeepsTheirLeases` (teste de integração no Debian passou com Docker) |
 | revogação durante reset pendente | `NodeChannelService.cs`, `SessionService.cs` | `RevocationDuringBackendResetIsFinalizedByEmptyStateAck` (teste no Debian passou com Docker) |
@@ -594,8 +594,8 @@ isolado é `tests/lab/session-e2e.sh --database-restore`.
   duplicadas.
 - **`PartOf`** — dependência systemd que acopla stop/restart de uma unit à
   outra.
-- **release symlink** — indireção `current`/`previous` que torna upgrade e
-  rollback de arquivos atômicos.
+- **release symlink** — `current` seleciona a release ativa. `previous`
+  aponta para a release e as units disponíveis para rollback.
 - **`SIGKILL`** — sinal Unix que não pode ser capturado; testa se a limpeza
   depende de desligamento cuidadoso ou de ownership do kernel.
 - **`--tun-name`** — flag do engine que seleciona o nome da interface TUN.
@@ -704,3 +704,4 @@ repositório.
 - `r6` — correções da revisão: ignora épocas de chave obsoletas sem provocar revogação; adia a revogação por expiração até o ACK de um reset pendente; completa o CASE da verificação PostgreSQL e separa a listagem do arquivo das tentativas de restauração; marca os helpers de implantação como executáveis; preserva as configurações libpq através do `sudo`; limpa como root o estado do laboratório que pertence à execução; inclui `vpn-cli` na cobertura e testa vários spans lab-only. Os bloqueios de plataforma continuam registrados acima.
 - `r7` — A validação de restauração do PostgreSQL funciona para um dono de banco sem privilégios de superusuário. O teste Linux do supervisor cobre uma consulta obsoleta, a troca do engine e a limpeza via SIGTERM. O script de credenciais monta o link temporário a partir do caminho já inicializado.
 - `r8` — O status da sessão vincula a época a um backend autenticado. O laboratório de restauração cobre a recuperação em uma época menor com o cliente em execução.
+- `r9` — O teste offline compara as units instaladas com a release selecionada. O laboratório espera o HTTP responder antes de verificar o encaminhamento.

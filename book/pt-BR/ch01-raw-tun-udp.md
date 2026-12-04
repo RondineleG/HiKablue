@@ -213,6 +213,8 @@ sempre soma `0xffff`.
 
 **3. O coração do programa** — `src/forward.rs`, `run`
 
+Os trechos de encaminhamento bruto e aprendizado do par vêm do [código da fase 1 em `ece61f1`](https://github.com/RondineleG/HiKablue/blob/ece61f1/engine-rust/src/forward.rs). O capítulo 4 acompanha o plano de dados protegido.
+
 ```rust
 loop {
     tokio::select! {

@@ -1,7 +1,7 @@
 # agent-go — vpn-agent
 
-`vpn-agent` (Go) is the node agent: it polls the engine's telemetry socket
-and will apply peer commands from the control plane in later milestones.
+`vpn-agent` (Go) reads engine metrics and applies peer commands from the
+control plane over the authenticated gRPC `NodeChannel` in `-serve` mode.
 
 Milestone 1 slice (telemetry):
 
@@ -13,4 +13,12 @@ Milestone 1 slice (telemetry):
 - `cmd/vpn-agent` — one-shot CLI: `vpn-agent --metrics-sock PATH [--timeout 2s]`
   prints the decoded counters as JSON.
 
-Run tests: `go test ./...` · Build: `go build ./cmd/vpn-agent`
+In `-serve` mode the agent opens the engine's control socket, registers the
+backend instance and handles provisioning, revocation and reconciliation.
+It records peer expiration deadlines in its private state directory and
+checks snapshot IPs and active key epochs against the engine before applying
+changes. See the [Debian runbook](../deploy/debian/README.md) for certificates
+and service settings, or the [session lab](../tests/lab/session-e2e.md) to
+observe the full path.
+
+Run tests with `go test ./...` and build with `go build ./cmd/vpn-agent`.

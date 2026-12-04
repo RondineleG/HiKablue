@@ -62,17 +62,15 @@ permissions during installation; environment files remain root-owned mode
 
 An upgrade is the same command with a new version. The old target is kept in
 `/opt/hikablue/previous`. `deploy/debian/rollback.sh` swaps `current` back
-to that target. Binary rollback is deliberately separate from database
-rollback: PostgreSQL data is not versioned by these scripts, so an
-irreversible migration requires a database backup or tested reverse
-migration.
+to that target and restores its systemd units. Check the live environment and credentials against those units before restarting. Database schema changes follow the PostgreSQL backup and restore procedure.
 
 The offline proof is [`tests/deploy/install-rollback.test.sh`](../../tests/deploy/install-rollback.test.sh).
 It uses a temporary root, proves reinstall idempotence, proves operator
 configuration is preserved, proves service-readable permissions under a
-restrictive umask, upgrades from `v1` to `v2`, rolls back, and
-rejects a missing release. It creates no users and touches no host routes,
-firewall rules, or services.
+restrictive umask, and upgrades from `v1` to `v2` and back. It checks that a
+missing unit or a directory at a unit destination leaves the active release
+and installed units in place. It uses no host users, routes, firewall rules
+or services.
 
 ## systemd as the supervisor
 
@@ -555,7 +553,7 @@ is `tests/lab/session-e2e.sh --database-restore`.
 | Requirement | Code / document | Verification |
 |---|---|---|
 | repeatable Debian installation | `deploy/debian/build-release.sh`, `install.sh` | `tests/deploy/install-rollback.test.sh` |
-| upgrade and binary rollback | `deploy/debian/rollback.sh` | same offline test |
+| upgrade and rollback of binaries and units | `deploy/debian/rollback.sh` | same offline test |
 | service ownership | `deploy/debian/systemd/`, `service-scripts/` | shell syntax/static review + real systemd socket check |
 | same-session rekey after backend restart | `control-dotnet/VpnControl/Services/NodeChannelService.cs`, `control-dotnet/VpnControl/Services/SessionProvisioning.cs`, `engine-rust/src/bin/vpn-cli.rs` | `BackendRestartRekeysSessionsAfterConfirmedEmptyStateAndKeepsTheirLeases` (Debian integration test passed with Docker) |
 | revoke during a pending backend reset | `NodeChannelService.cs`, `SessionService.cs` | `RevocationDuringBackendResetIsFinalizedByEmptyStateAck` (Debian test passed with Docker) |
@@ -588,8 +586,8 @@ is `tests/lab/session-e2e.sh --database-restore`.
   result instead of stacking duplicate changes.
 - **`PartOf`** — systemd dependency linking a unit's stop/restart lifecycle
   to another unit.
-- **release symlink** — `current`/`previous` indirection that makes upgrade
-  and rollback atomic at the filesystem level.
+- **release symlink** — `current` selects the active release. `previous`
+  points to the release and units available for rollback.
 - **`SIGKILL`** — uncatchable Unix termination signal; a good test of whether
   cleanup depends on careful shutdown or kernel ownership.
 - **`--tun-name`** — engine flag selecting the TUN interface name.
@@ -698,3 +696,4 @@ repository.
 - `r6` — review fixes: ignore stale client key epochs without triggering session revocation; defer expiration revocation until a pending backend-reset ACK; complete the restore-target CASE expression and distinguish archive listing from restore attempts; mark deployment helpers executable; preserve libpq settings through `sudo`; clean root-owned lab state as root; include `vpn-cli` in coverage and test multiple lab-only spans. Current platform blockers remain listed above.
 - `r7` — PostgreSQL restore preflight works with a non-superuser owner. A Linux supervisor test covers a stale poll, engine replacement, and SIGTERM cleanup. The credential helper constructs temporary links from the initialized link path.
 - `r8` — Session status couples the epoch to an authenticated backend. The database-restore lab exercises recovery at a lower epoch with the client still running.
+- `r9` — The offline rollback test compares the installed units with the selected release. The session lab checks HTTP readiness before forwarding validation.

@@ -110,25 +110,26 @@ unprivileged — and prints `telemetry-demo: PASS` only after observing:
 
 ## Reading the code
 
-The heart of `handle()` is three lines that look trivial and carry the whole
-lesson of this chapter:
+The metrics handler calls `read_frame()`. The control socket shares this helper from `engine-rust/src/metrics.rs`:
 
 ```rust
-let read = async {
-    let len = stream.read_u32().await?;          // 4-byte length, big-endian
-    if len > MAX_FRAME {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("metrics frame of {len} bytes exceeds {MAX_FRAME}"),
-        ));
-    }
-    let mut frame = vec![0u8; len as usize];     // allocate exactly the frame
-    stream.read_exact(&mut frame).await?;        // loop until it is complete
-    Ok::<_, io::Error>(frame)
-};
-let frame = tokio::time::timeout(IO_DEADLINE, read)
-    .await
-    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "metrics read deadline"))??;
+pub(crate) async fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
+    let read = async {
+        let len = stream.read_u32().await?;
+        if len > MAX_FRAME {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("frame of {len} bytes exceeds {MAX_FRAME}"),
+            ));
+        }
+        let mut frame = vec![0u8; len as usize];
+        stream.read_exact(&mut frame).await?;
+        Ok::<_, io::Error>(frame)
+    };
+    tokio::time::timeout(IO_DEADLINE, read)
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "read deadline"))?
+}
 ```
 
 - `read_u32` is `AsyncReadExt::read_u32`: four bytes, big-endian — the same

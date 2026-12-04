@@ -55,7 +55,7 @@ Persist the following states: `pending`, `active`, `revoking`, `revoked`, and `f
 |---|---|
 | Control-plane REST API | `POST /v1/sessions`, `GET /v1/sessions/{id}`, `DELETE /v1/sessions/{id}`, `GET /v1/nodes` (admin), `GET /health/live`, and `GET /health/ready`. Only the session owner or an authorized administrator can read or revoke a session. |
 | Go ↔ C# gRPC | `NodeChannel(stream AgentMessage) returns (stream ControlCommand)`. The agent sends `NodeRegister`, `NodeHeartbeat`, and `CommandAck`. The control plane sends `ProvisionPeer`, `RevokePeer`, or `SyncState`. |
-| Go ↔ Rust Unix socket | `/run/vpn/engine.sock`. A big-endian `uint32` length prefix followed by UTF-8 JSON. Methods are `AddPeer`, `RemovePeer`, `SyncPeers`, and `GetMetrics`. |
+| Go ↔ Rust Unix sockets | `GetMetrics` uses the metrics socket. `StagePeer`, `Activate`, `Retire`, `RevokePeer`, and `GetSessions` use the control socket. Both use a big-endian `uint32` length prefix followed by UTF-8 JSON. See the deployment guide for socket paths and access rules. |
 | Node backend | A Go interface for applying and removing peers, reconciling state, and reading applied state. The lab backend calls the Rust socket. The WireGuard backend configures peers with system tools. |
 
 **Identity and ordering.**
@@ -77,7 +77,7 @@ after database restore because it provisions fresh directional keys.
 
 **Command delivery.** Include `command_id`, `node_id`, `stream_epoch`, `backend_instance_id`, desired `revision`, deadline, and payload. ACKs echo the identifiers and report the applied revision and outcome. Accept ACKs only from the current authenticated stream for the current backend instance and matching command. A replacement stream must not become visible to the dispatcher before its registration transaction commits; hide the superseded stream while registration is in progress so no command can be stamped with a generation whose invalidation or reset is still uncommitted. Once a newer registration has been prepared, an older in-flight registration must abort rather than overwrite the node identity or enqueue another reset. Apply at-least-once delivery idempotently and request a snapshot on a revision gap. A rejected or partially applied snapshot does not advance the applied revision or release leases. Reread applied state and reconcile before reporting success. Define the messages in `edge_orchestrator.proto` and reserve removed fields.
 
-**Snapshot validation and deletion guard.** Read desired state and revision in one consistent database transaction. A read error aborts publication. Frame the raw serialized peer list with its byte length, declared peer count, and SHA-256 digest; verify all three against the received bytes and decoded list before mutation. Reject stale revisions, duplicate identities, invalid entries, and snapshots for a different node or backend. Treat accidental empty reads, truncated payloads, and invalid digests as errors, leaving the applied state intact.
+**Snapshot validation and deletion guard.** Read desired state and revision in one consistent database transaction. A read error aborts publication. Frame the raw serialized peer list with its byte length, declared peer count, and SHA-256 digest. Verify all three against the received bytes and decoded list before mutation. For each desired peer present locally, verify its virtual IP and active key epoch against `GetSessions` before updating local deadlines or removing peers. Reject stale revisions, duplicate identities, invalid entries, and snapshots for a different node or backend. Treat accidental empty reads, truncated payloads, and invalid digests as errors, leaving the applied state intact.
 
 Compute removals against the current applied set immediately before applying. Reject a snapshot if removals exceed 20% of current peers or if it would replace a nonempty set with an empty one. An exception requires authenticated, audited operator authorization bound to the node, backend instance, revision, and snapshot digest. A force flag bypasses only the deletion threshold, never validation. Serialize reconciliation per node and enforce the same guard for local `SyncPeers`. Reject and alert without issuing a success ACK. Explicit revocations and local expiration continue independently.
 
@@ -133,14 +133,14 @@ are preserved rather than renumbered:
 - **2 · TUN — delivered out of order (verified).** The raw IPv4 TUN ↔ UDP
   forwarding loop (`vpn-engine`, PR #4) was implemented and lab-verified
   ahead of milestone 1: ping works both ways between virtual IPs on Debian
-  12 and 13, with packet captures on the expected interfaces. Within the
-  milestone, IPv4 forwarding, NAT, TCP MSS clamping, split/full-tunnel
-  selection, route restoration, and the HTTP-through-the-node check remain
-  deferred to the full-tunnel phase (recorded in `.agc/IMPLEMENTATION.md`).
+  12 and 13, with packet captures on the expected interfaces. The M2 scope
+  was point-to-point forwarding. M4 subsequently verified IPv4 forwarding
+  to an isolated HTTP service and M5 verified transient TUN route cleanup.
+  General NAT, TCP MSS clamping and full-tunnel routing remain deferred.
 - **1 · Telemetry — delivered (PR #6, merged into `main`).** The engine
   counts datagrams and answers `GetMetrics` on a Unix socket, the Go
   agent fetches them with a deadline, and the C# control plane records
-  loopback-only heartbeats; the local gate observes the 5-byte
+  loopback-only heartbeats. The privileged telemetry demo observes the 5-byte
   increment, the outage, and the recovery.
 - **0 · Foundation — delivered.** The monorepo layout is established,
   toolchain versions are pinned (`rust-toolchain.toml`, `global.json`,
@@ -152,11 +152,10 @@ are preserved rather than renumbered:
   [#12](https://github.com/RondineleG/HiKablue/pull/12) and
   [#13](https://github.com/RondineleG/HiKablue/pull/13): contracts, lab CA,
   PostgreSQL/EF Core, IPAM, sessions/outbox, SPIFFE mTLS `NodeChannel`,
-  dispatcher/reaper, and the Go orchestration library. Wiring that library
-  into the metrics-fetcher binary, applying commands to the Rust backend,
-  retiring the HTTP heartbeat and the cross-process gRPC lab remain
-  explicitly deferred to milestone 4; the full milestone-3 demonstration
-  is not yet an observed end-to-end result.
+  dispatcher/reaper, and the Go orchestration library. M4 wired that library
+  into the agent, applied commands to the Rust backend and validated the
+  cross-process gRPC flow. The loopback HTTP heartbeat remains available
+  for the standalone M1 exercise.
 - **4 · End-to-end session — delivered and validated locally.** The merged
   milestone-4 correction restored the full `tests/checks.sh --lab` gate:
   two-client HTTP connectivity, revocation without interrupting the other
@@ -191,8 +190,9 @@ are preserved rather than renumbered:
   through the same client session as its key epoch went from 5 to 3.
   Abrupt termination removed the transient TUN and its connected route.
   Full-tunnel rollback and production-network validation remain deferred.
-- **6 — pending.** WireGuard follows deployment/recovery. Full tunneling
-  and the HTTP check still depend on the deferred forwarding/NAT work above.
+- **6 — pending.** WireGuard follows deployment and recovery. The isolated
+  HTTP service already exercises IPv4 forwarding in the M4/M5 lab. General
+  NAT and full-tunnel routing remain separate work.
 
 ### First implementation session
 

@@ -28,4 +28,8 @@ Reusable skills live in [`docs/skills/`](../docs/skills/README.md), separate fro
 
 Use the repository's chosen issue, pull-request, or session tracker as the single source of task status. Do not add a second JSON task tracker unless the project explicitly adopts it.
 
-The executable scaffolds are `engine-rust/vpn-engine` (Rust), `agent-go` (Go), and `control-dotnet` (C#); `proto/` remains a documented placeholder until the control-plane milestone. Do not document placeholder build/test commands or add scripts that cannot be run. Use the real commands of each scaffold (`engine-rust`: `cargo check`, `cargo test`, `cargo build --release`; `agent-go`: `go test ./...`; `control-dotnet`: `dotnet build`/`dotnet test` — see each directory's README) rather than duplicating their logic; `tests/checks.sh` is the single gate that runs all of them plus the lab steps.
+The Rust engine and client live in `engine-rust/`, the Go agent in
+`agent-go/`, and the C# control plane in `control-dotnet/`. The gRPC
+contract lives in `proto/`. Each component README lists its build and test
+commands. `tests/checks.sh` runs the local gate and `--lab` adds the
+isolated integration scenarios.

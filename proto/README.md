@@ -8,8 +8,10 @@ up (`NodeRegister`, `NodeHeartbeat`, `CommandAck`), `ControlCommand` down
 Conventions:
 - Removed fields are **reserved**, never reused — add `reserved <n>;` when
   deleting a field.
-- `stream_epoch`, `backend_instance_id`, `revision` and `deadline` are on
-  every `ControlCommand`; ACKs echo them back.
+- Every `ControlCommand` carries the command ID, node ID, stream epoch,
+  backend instance ID, desired revision and deadline. An ACK reports the
+  command ID, stream epoch, agent's current backend instance ID and
+  applied revision.
 - Snapshots carry the peers as a serialized `PeerList` in `peer_list`,
   and the framing (`declared_peer_count`, `serialized_length`,
   `sha256_digest`) describes those exact bytes — the agent validates
@@ -18,29 +20,23 @@ Conventions:
 
 ## Regenerate bindings
 
-Tooling pins live in each component's build config; generated code is
-build output, not committed.
+The C# server bindings are generated at build time by `Grpc.Tools` in
+`control-dotnet/VpnControl/VpnControl.csproj`. Build from the repository root
+with:
 
-C# (`control-dotnet/VpnControl`, milestone 3 phase 2):
-
-```sh
-dotnet add VpnControl package Grpc.AspNetCore   # brings Grpc.Tools + runtime
+```bash
+dotnet build control-dotnet/VpnControl/VpnControl.csproj
 ```
 
-`VpnControl.csproj`:
-
-```xml
-<Protobuf Include="../proto/edge_orchestrator.proto" ProtoRoot="../proto" GrpcServices="Server" />
-```
-
-Go (`agent-go`, milestone 3 phase 3), pinned generators:
+The Go bindings are checked in under `agent-go/gen/edge/v1/`. The committed
+headers record `protoc` 3.12.4 and the generator versions below. With the
+repository's Go toolchain and `protoc` on `PATH`, run from the repository root:
 
 ```sh
-go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36
-go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5
-protoc -I proto --go_out=agent-go --go_opt=paths=source_relative \
-  --go-grpc_out=agent-go --go-grpc_opt=paths=source_relative \
-  proto/edge_orchestrator.proto
+go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.28.1
+go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.2.0
+export PATH="$(go env GOPATH)/bin:$PATH"
+make -C agent-go proto
 ```
 
 ## Lab mTLS identities

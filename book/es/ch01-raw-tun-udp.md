@@ -220,6 +220,8 @@ suma `0xffff`.
 
 **3. El corazón del programa** — `src/forward.rs`, `run`
 
+Los fragmentos de reenvío crudo y aprendizaje del par provienen del [código de la fase 1 en `ece61f1`](https://github.com/RondineleG/HiKablue/blob/ece61f1/engine-rust/src/forward.rs). El capítulo 4 recorre el plano de datos protegido.
+
 ```rust
 loop {
     tokio::select! {

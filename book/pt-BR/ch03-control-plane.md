@@ -298,6 +298,8 @@ var free = candidates.FirstOrDefault(a => !taken.Contains(a.ToString()));
 | `control-dotnet/VpnControl/Endpoints/HealthEndpoint.cs` | `/health/live` estático, `/health/ready` = `SELECT 1` real |
 | `control-dotnet/VpnControl.Tests/SessionServiceTests.cs` | Testcontainers Postgres: corrida pela última /30, idempotência concorrente, máscara de CIDR, ciclo do lease |
 
+Antes de confirmar `SyncState`, o agente compara o IP e a época de chave ativa de cada par desejado com o resultado de `GetSessions`. Ele valida o snapshot inteiro antes de atualizar prazos ou remover pares excedentes. `TestSyncChecksPeersBeforeWrites` verifica que uma referência inválida preserva o arquivo de expiração e o engine.
+
 ## Glossário
 
 - **`AckErrorCode`** — a razão tipada que um agente coloca num

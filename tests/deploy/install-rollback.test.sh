@@ -72,14 +72,52 @@ assert_link "$root/opt/hikablue/current" releases/v1
 bash "$repo_root/deploy/debian/install.sh" --release "$r2" --root "$root" --no-systemctl >/dev/null
 assert_link "$root/opt/hikablue/current" releases/v2
 assert_link "$root/opt/hikablue/previous" releases/v1
+systemd_dir="$root/etc/systemd/system"
+for unit in "$r2"/systemd/*.service; do
+    cmp "$unit" "$systemd_dir/${unit##*/}"
+done
+
+previous_unit="$root/opt/hikablue/releases/v1/systemd/hikablue-control.service"
+mv "$previous_unit" "$tmp/removed.service"
+if bash "$repo_root/deploy/debian/rollback.sh" --root "$root" --no-systemctl >/dev/null 2>&1; then
+    echo "FAIL: rollback accepted a release with a missing unit" >&2
+    exit 1
+fi
+assert_link "$root/opt/hikablue/current" releases/v2
+assert_link "$root/opt/hikablue/previous" releases/v1
+for unit in "$r2"/systemd/*.service; do
+    cmp "$unit" "$systemd_dir/${unit##*/}"
+done
+mv "$tmp/removed.service" "$previous_unit"
+
+installed_unit="$systemd_dir/hikablue-control.service"
+mv "$installed_unit" "$tmp/installed.service"
+mkdir "$installed_unit"
+if bash "$repo_root/deploy/debian/rollback.sh" --root "$root" --no-systemctl >/dev/null 2>&1; then
+    echo "FAIL: rollback accepted a directory at the installed unit path" >&2
+    exit 1
+fi
+assert_link "$root/opt/hikablue/current" releases/v2
+assert_link "$root/opt/hikablue/previous" releases/v1
+[ -d "$installed_unit" ]
+rmdir "$installed_unit"
+mv "$tmp/installed.service" "$installed_unit"
+for unit in "$r2"/systemd/*.service; do
+    cmp "$unit" "$systemd_dir/${unit##*/}"
+done
 
 bash "$repo_root/deploy/debian/rollback.sh" --root "$root" --no-systemctl >/dev/null
 assert_link "$root/opt/hikablue/current" releases/v1
 assert_link "$root/opt/hikablue/previous" releases/v2
+for unit in "$r1"/systemd/*.service; do
+    cmp "$unit" "$systemd_dir/${unit##*/}"
+    [ "$(stat -c %a "$systemd_dir/${unit##*/}")" = 644 ]
+done
+[ "$(cat "$root/etc/hikablue/engine.env")" = '# operator edit' ]
 
 if bash "$repo_root/deploy/debian/install.sh" --release "$tmp/missing" --root "$root" --no-systemctl >/dev/null 2>&1; then
     echo "FAIL: missing release accepted" >&2
     exit 1
 fi
 
-echo "PASS: installation is repeatable, config is preserved, upgrade and rollback switch releases"
+echo "PASS: installation is repeatable, config is preserved, and rollback restores the release and its units"

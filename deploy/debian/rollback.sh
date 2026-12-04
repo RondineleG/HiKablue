@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # rollback.sh — switch /opt/hikablue/current back to the release recorded
-# as previous by install.sh. Services are not restarted automatically.
+# as previous by install.sh and restore its systemd units.
 set -euo pipefail
 
 root="/"
@@ -38,8 +38,30 @@ current_target=$(readlink "$current")
 previous_target=$(readlink "$previous")
 [ -d "$base/$previous_target" ] || { echo "previous release is missing: $base/$previous_target" >&2; exit 1; }
 
+systemd_dir="$root/etc/systemd/system"
+staged_units=$(mktemp -d "$systemd_dir/.hikablue-rollback.XXXXXX")
+trap 'rm -rf -- "$staged_units"' EXIT
+units=(hikablue-engine.service hikablue-agent.service hikablue-control.service)
+for unit in "${units[@]}"; do
+    source="$base/$previous_target/systemd/$unit"
+    if [ ! -f "$source" ]; then
+        echo "previous release is missing systemd unit: $unit" >&2
+        exit 1
+    fi
+    destination="$systemd_dir/$unit"
+    if [ -d "$destination" ] && [ ! -L "$destination" ]; then
+        echo "systemd unit destination is a directory: $destination" >&2
+        exit 1
+    fi
+    install -m 0644 "$source" "$staged_units/$unit"
+done
+
 new_link="$base/.rollback.$$"
 ln -sfn "$previous_target" "$new_link"
+trap 'rm -rf -- "$staged_units"; rm -f -- "$new_link"' EXIT
+for unit in "${units[@]}"; do
+    mv -T -- "$staged_units/$unit" "$systemd_dir/$unit"
+done
 mv -T -- "$new_link" "$current"
 ln -sfn "$current_target" "$previous"
 
