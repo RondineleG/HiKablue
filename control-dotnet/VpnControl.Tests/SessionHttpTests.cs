@@ -12,7 +12,6 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Testcontainers.PostgreSql;
 using VpnControl.Data;
@@ -95,6 +94,51 @@ public sealed class SessionHttpTests : IAsyncLifetime
         public Task WriteAsync(ControlCommand message) => Task.CompletedTask;
     }
 
+    private sealed class OidcFixture(string issuer, RsaSecurityKey key) : HttpMessageHandler
+    {
+        public bool Discovered { get; private set; }
+        public bool FetchedSigningKey { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            HttpResponseMessage response;
+            if (request.RequestUri?.AbsoluteUri == issuer + "/.well-known/openid-configuration")
+            {
+                Discovered = true;
+                response = new(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new { issuer, jwks_uri = issuer + "/keys" })
+                };
+            }
+            else if (request.RequestUri?.AbsoluteUri == issuer + "/keys")
+            {
+                FetchedSigningKey = true;
+                var publicKey = key.Rsa.ExportParameters(false);
+                response = new(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new
+                    {
+                        keys = new[]
+                        {
+                            new
+                            {
+                                kty = "RSA", kid = key.KeyId, use = "sig", alg = "RS256",
+                                n = Base64UrlEncoder.Encode(publicKey.Modulus),
+                                e = Base64UrlEncoder.Encode(publicKey.Exponent)
+                            }
+                        }
+                    })
+                };
+            }
+            else
+            {
+                response = new(HttpStatusCode.NotFound);
+            }
+            return Task.FromResult(response);
+        }
+    }
+
     [Fact]
     public async Task AuthenticatedSessionsUseTheTokenSubjectAndSeparateNodePools()
     {
@@ -102,8 +146,7 @@ public sealed class SessionHttpTests : IAsyncLifetime
         const string audience = "hikablue-api";
         using var rsa = RSA.Create(2048);
         var key = new RsaSecurityKey(rsa) { KeyId = "test-signing-key" };
-        var metadata = new OpenIdConnectConfiguration { Issuer = issuer };
-        metadata.SigningKeys.Add(key);
+        var oidc = new OidcFixture(issuer, key);
         using var factory = _factory.WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(
@@ -116,8 +159,8 @@ public sealed class SessionHttpTests : IAsyncLifetime
                     ["VpnControl:NodePools:edge-1"] = "10.77.10.0/24",
                     ["VpnControl:NodePools:edge-2"] = "10.77.20.0/24"
                 }));
-            builder.ConfigureServices(services => services
-                .Configure<JwtBearerOptions>("SessionAccessToken", options => options.Configuration = metadata));
+            builder.ConfigureServices(services => services.Configure<JwtBearerOptions>(
+                "SessionAccessToken", options => options.BackchannelHttpHandler = oidc));
         });
         using var client = factory.CreateClient();
         using var scope = factory.Services.CreateScope();
@@ -176,6 +219,8 @@ public sealed class SessionHttpTests : IAsyncLifetime
         using var second = await client.SendAsync(Create("edge-2", Token("bob")));
         Assert.Equal(HttpStatusCode.Accepted, first.StatusCode);
         Assert.Equal(HttpStatusCode.Accepted, second.StatusCode);
+        Assert.True(oidc.Discovered);
+        Assert.True(oidc.FetchedSigningKey);
         var db = serviceProvider.GetRequiredService<ControlDbContext>();
         var sessions = await db.Sessions.OrderBy(s => s.NodeId).ToArrayAsync();
         Assert.Equal(["alice", "bob"], sessions.Select(s => s.OwnerSubject).ToArray());

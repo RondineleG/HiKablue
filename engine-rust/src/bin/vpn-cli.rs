@@ -307,8 +307,8 @@ async fn run() -> Result<()> {
             write_session_info(path, &info)?;
         }
         println!(
-            "vpn-cli: session {} created for {} at epoch {}",
-            info.session_id, info.subject, info.initial_key_epoch
+            "vpn-cli: session {} created at epoch {}",
+            info.session_id, info.initial_key_epoch
         );
 
         supervise(&client, &args, &info, wireguard.as_ref()).await
@@ -742,7 +742,7 @@ async fn supervise(
                         peer,
                     )?;
                     println!(
-                        "vpn-cli: session {} active at epoch {} (WireGuard interface {})",
+                        "vpn-cli: session {} provisioned at epoch {} (WireGuard interface {})",
                         info.session_id, epoch, args.tun_name
                     );
                     Ok(ClientTunnel::WireGuard(link))

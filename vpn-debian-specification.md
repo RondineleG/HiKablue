@@ -274,6 +274,16 @@ deployments use disjoint per-node IPv4 pools. Operational acceptance on
 the intended networks requires approval and addresses for those networks.
 [Chapter 7](book/en/ch07-full-tunnel-operation.md)
 
+| Requirement | Implementation | Acceptance evidence |
+|---|---|---|
+| Default route with transport and control exceptions, DNS, and IPv6 policy | [Client routing policy](engine-rust/src/bin/vpn_cli/wireguard_full.rs) | `tests/lab/session-e2e.sh --wireguard-full` checks the original endpoint path, DNS answers and bypass attempts, IPv6, and restored routing |
+| Scoped egress, NAT, client isolation, and MSS | [Node forwarding rules](agent-go/wireguard_forwarding.go) | The full lab observes the egress source address, a peer-forwarding drop, and both MSS clamps under a TCP transfer with ICMP filtered |
+| UDP boundary | [Full-tunnel lab](tests/lab/wireguard-full.sh) | The client sends and receives 1372 bytes with IPv4 fragmentation disabled and rejects a larger datagram |
+| Packaged deployment | [WireGuard systemd unit](deploy/debian/systemd/hikablue-wireguard.service) | The [Debian VM procedure](deploy/debian/README.md#wireguard-systemd-profile) runs both releases and the rollback |
+| Cleanup, client probe, and node counters | [Client interface ownership](engine-rust/src/bin/vpn_cli/wireguard.rs), [client manager](engine-rust/src/bin/vpn-cli.rs), [node backend](agent-go/wireguard.go) | The full lab checks the probe result, reported counters, forced-exit recovery, and preserved unrelated tables |
+| Authenticated ownership and per-node pools | [User identity](control-dotnet/VpnControl/Security/SessionIdentity.cs), [node address pools](control-dotnet/VpnControl/Services/NodeAddressPools.cs) | The [HTTP test](control-dotnet/VpnControl.Tests/SessionHttpTests.cs) exercises discovery, signed access tokens, and leases on two nodes |
+| Deployment network | [Target-network procedure](deploy/debian/README.md#wireguard-target-network-acceptance) | Awaiting validation on the authorized target network |
+
 ## References
 
 - [Linux kernel TUN/TAP documentation](https://kernel.org/doc/html/latest/networking/tuntap.html)
