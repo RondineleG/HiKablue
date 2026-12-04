@@ -13,7 +13,7 @@ while [ "$#" -gt 0 ]; do
             shift
             ;;
         --role)
-            [ "$#" -ge 2 ] || { echo "--role requires control or node" >&2; exit 2; }
+            [ "$#" -ge 2 ] || { echo "--role requires control, node or wireguard" >&2; exit 2; }
             role=$2
             shift
             ;;
@@ -23,7 +23,7 @@ while [ "$#" -gt 0 ]; do
             shift
             ;;
         --rollback) rollback=1 ;;
-        *) echo "usage: $0 --role control|node [--source-dir DIR|--rollback] [--root DIR]" >&2; exit 2 ;;
+        *) echo "usage: $0 --role control|node|wireguard [--source-dir DIR|--rollback] [--root DIR]" >&2; exit 2 ;;
     esac
     shift
 done
@@ -31,7 +31,8 @@ done
 case "$role" in
     control) credential_names=(connection-string heartbeat-token admin-token session-token-secret server.crt server.key lab-ca.crt) ;;
     node) credential_names=(lab-ca.crt node.crt node.key) ;;
-    *) echo "--role must be control or node" >&2; exit 2 ;;
+    wireguard) credential_names=(lab-ca.crt node.crt node.key wireguard.key) ;;
+    *) echo "--role must be control, node or wireguard" >&2; exit 2 ;;
 esac
 if [ "$rollback" -eq 1 ]; then
     [ -z "$source_dir" ] || { echo "--rollback cannot be combined with --source-dir" >&2; exit 2; }

@@ -10,6 +10,7 @@ Editions: [Español](../es/README.md) · [Português (Brasil)](../pt-BR/README.m
 | 4 | 4 | `ch04-data-plane-crypto` | [The Sealed Wire: AEAD, Replay, and the Unforgiving Window](ch04-data-plane-crypto.md) |
 | 5 | 5 | `ch05-deployment-recovery` | [Restart, Recover, Roll Back: Making the Lab Operable](ch05-deployment-recovery.md) |
 | 6 | 6 | `ch06-wireguard-split-tunnel` | [WireGuard and an Explicit Split Route](ch06-wireguard-split-tunnel.md) |
+| 7 | 6 | `ch07-full-tunnel-operation` | [WireGuard Full Tunnel and Node Operations](ch07-full-tunnel-operation.md) |
 
 The [architecture specification](../../vpn-debian-specification.md) defines the
 roadmap and acceptance criteria. `tests/book/check-parity.sh` compares chapter

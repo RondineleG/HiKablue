@@ -42,6 +42,10 @@ systemd_dir="$root/etc/systemd/system"
 staged_units=$(mktemp -d "$systemd_dir/.hikablue-rollback.XXXXXX")
 trap 'rm -rf -- "$staged_units"' EXIT
 units=(hikablue-engine.service hikablue-agent.service hikablue-control.service)
+wireguard_unit=hikablue-wireguard.service
+if [ -f "$base/$previous_target/systemd/$wireguard_unit" ]; then
+    units+=("$wireguard_unit")
+fi
 for unit in "${units[@]}"; do
     source="$base/$previous_target/systemd/$unit"
     if [ ! -f "$source" ]; then
@@ -62,6 +66,11 @@ trap 'rm -rf -- "$staged_units"; rm -f -- "$new_link"' EXIT
 for unit in "${units[@]}"; do
     mv -T -- "$staged_units/$unit" "$systemd_dir/$unit"
 done
+if [ ! -f "$base/$previous_target/systemd/$wireguard_unit" ] &&
+    [ -f "$base/$current_target/systemd/$wireguard_unit" ] &&
+    cmp -s "$base/$current_target/systemd/$wireguard_unit" "$systemd_dir/$wireguard_unit"; then
+    rm -- "$systemd_dir/$wireguard_unit"
+fi
 mv -T -- "$new_link" "$current"
 ln -sfn "$current_target" "$previous"
 

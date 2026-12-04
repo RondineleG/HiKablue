@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"os"
@@ -29,6 +30,7 @@ type WireGuardConfig struct {
 	Endpoint   string
 	StateDir   string
 	Namespace  string
+	Egress     string
 }
 
 type wireGuardPeer struct {
@@ -43,14 +45,15 @@ type wireGuardPeer struct {
 // serializes successive agent processes and the link alias identifies the
 // previous owned interface after an unclean shutdown.
 type WireGuardHandler struct {
-	name      string
-	subnet    netip.Prefix
-	identity  string
-	advertise *edgev1.WireGuardEndpoint
-	lock      *os.File
-	command   func(context.Context, string, ...string) ([]byte, error)
-	mu        sync.Mutex
-	peers     map[uint32]wireGuardPeer
+	name       string
+	subnet     netip.Prefix
+	identity   string
+	forwarding bool
+	advertise  *edgev1.WireGuardEndpoint
+	lock       *os.File
+	command    func(context.Context, string, ...string) ([]byte, error)
+	mu         sync.Mutex
+	peers      map[uint32]wireGuardPeer
 }
 
 var wireGuardIfName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,14}$`)
@@ -86,6 +89,9 @@ func startWireGuard(ctx context.Context, cfg WireGuardConfig,
 		endpointErr != nil || !endpoint.Addr().Is4() || !endpoint.Addr().IsGlobalUnicast() || endpoint.Port() == 0 {
 		return nil, fmt.Errorf("WireGuard requires an interface name, private IPv4 tunnel CIDR and IPv4 endpoint")
 	}
+	if cfg.Egress != "" && (!wireGuardIfName.MatchString(cfg.Egress) || cfg.Egress == cfg.Interface || cfg.Egress == "lo") {
+		return nil, fmt.Errorf("WireGuard egress must name a separate IPv4 interface")
+	}
 	keyInfo, err := os.Stat(cfg.PrivateKey)
 	if err != nil {
 		return nil, fmt.Errorf("read WireGuard private key: %w", err)
@@ -119,7 +125,10 @@ func startWireGuard(ctx context.Context, cfg WireGuardConfig,
 	}
 	// This interface can survive SIGKILL. A new owner may remove it
 	// only when its alias matches a private, persistent ownership record.
-	var ownership struct{ Identity string }
+	var ownership struct {
+		Identity   string
+		Forwarding bool
+	}
 	if rawState != nil {
 		if err := json.Unmarshal(rawState, &ownership); err != nil {
 			return nil, err
@@ -137,12 +146,28 @@ func startWireGuard(ctx context.Context, cfg WireGuardConfig,
 			return nil, err
 		}
 	}
+	if ownership.Forwarding {
+		if err := h.clearFirewall(ctx, ownership.Identity); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.Egress != "" {
+		forwarding, err := command(ctx, "sysctl", "-n", "net.ipv4.conf."+cfg.Egress+".forwarding")
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(string(forwarding)) != "1" {
+			return nil, fmt.Errorf("enable IPv4 forwarding on the WireGuard egress %s before starting the agent", cfg.Egress)
+		}
+	}
 	instance := make([]byte, 16)
 	if _, err := rand.Read(instance); err != nil {
 		return nil, err
 	}
 	identity := hex.EncodeToString(instance)
-	encoded, err := json.Marshal(struct{ Identity string }{identity})
+	ownership.Identity = identity
+	ownership.Forwarding = cfg.Egress != ""
+	encoded, err := json.Marshal(ownership)
 	if err != nil {
 		return nil, err
 	}
@@ -164,6 +189,12 @@ func startWireGuard(ctx context.Context, cfg WireGuardConfig,
 	if _, err := command(ctx, "ip", "address", "add", cidr.String(), "dev", h.name); err != nil {
 		return nil, err
 	}
+	if cfg.Egress != "" {
+		h.forwarding = true
+		if err := h.startForwarding(ctx, cfg.Egress); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := command(ctx, "ip", "link", "set", "dev", h.name, "up"); err != nil {
 		return nil, err
 	}
@@ -175,7 +206,7 @@ func startWireGuard(ctx context.Context, cfg WireGuardConfig,
 	if !validWireGuardKey(key) {
 		return nil, fmt.Errorf("WireGuard interface has no valid public key")
 	}
-	h.advertise = &edgev1.WireGuardEndpoint{PublicKey: key, Endpoint: endpoint.String()}
+	h.advertise = &edgev1.WireGuardEndpoint{PublicKey: key, Endpoint: endpoint.String(), TunnelCidr: cidr.String()}
 	started = true
 	return h, nil
 }
@@ -208,6 +239,19 @@ func (h *WireGuardHandler) Close() error {
 		return nil
 	}
 	ctx := context.Background()
+	linkErr := h.closeInterface(ctx)
+	if h.forwarding {
+		if err := h.clearFirewall(ctx, h.identity); err != nil {
+			if linkErr != nil {
+				return fmt.Errorf("close WireGuard interface: %v; remove firewall: %w", linkErr, err)
+			}
+			return err
+		}
+	}
+	return linkErr
+}
+
+func (h *WireGuardHandler) closeInterface(ctx context.Context) error {
 	alias, err := h.linkAlias(ctx)
 	if err != nil {
 		return err
@@ -394,6 +438,35 @@ func (h *WireGuardHandler) SyncState(ctx context.Context, p *edgev1.SyncState) e
 func (h *WireGuardHandler) EngineHealthy() bool {
 	owned, err := h.ownsInterface(context.Background())
 	return err == nil && owned
+}
+
+// HeartbeatMetrics reads aggregate counters without asking wg to print keys other
+// than the peer public keys used to identify rows. Counters reset with the backend.
+func (h *WireGuardHandler) HeartbeatMetrics(ctx context.Context) map[string]int64 {
+	raw, err := h.command(ctx, "wg", "show", h.name, "transfer")
+	if err != nil {
+		return nil
+	}
+	var rx, tx, peers int64
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 3 || !validWireGuardKey(fields[0]) {
+			return nil
+		}
+		read, readErr := strconv.ParseInt(fields[1], 10, 64)
+		written, writeErr := strconv.ParseInt(fields[2], 10, 64)
+		if readErr != nil || writeErr != nil || read < 0 || written < 0 ||
+			read > math.MaxInt64-rx || written > math.MaxInt64-tx {
+			return nil
+		}
+		rx += read
+		tx += written
+		peers++
+	}
+	return map[string]int64{"rx_bytes": rx, "tx_bytes": tx, "peers": peers}
 }
 
 // BackendChanged reports a missing or replaced interface after a successful probe.

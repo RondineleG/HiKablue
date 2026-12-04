@@ -1,13 +1,19 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Grpc.Core;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 using Testcontainers.PostgreSql;
 using VpnControl.Data;
 using VpnControl.Models;
@@ -87,6 +93,94 @@ public sealed class SessionHttpTests : IAsyncLifetime
     {
         public WriteOptions? WriteOptions { get; set; }
         public Task WriteAsync(ControlCommand message) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task AuthenticatedSessionsUseTheTokenSubjectAndSeparateNodePools()
+    {
+        const string issuer = "https://issuer.example.test";
+        const string audience = "hikablue-api";
+        using var rsa = RSA.Create(2048);
+        var key = new RsaSecurityKey(rsa) { KeyId = "test-signing-key" };
+        var metadata = new OpenIdConnectConfiguration { Issuer = issuer };
+        metadata.SigningKeys.Add(key);
+        using var factory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["VpnControl:UserAuthentication:Enabled"] = "true",
+                    ["VpnControl:UserAuthentication:Authority"] = issuer,
+                    ["VpnControl:UserAuthentication:Audience"] = audience,
+                    ["VpnControl:UserAuthentication:RequiredScope"] = "vpn.sessions",
+                    ["VpnControl:NodePools:edge-1"] = "10.77.10.0/24",
+                    ["VpnControl:NodePools:edge-2"] = "10.77.20.0/24"
+                }));
+            builder.ConfigureServices(services => services
+                .Configure<JwtBearerOptions>("SessionAccessToken", options => options.Configuration = metadata));
+        });
+        using var client = factory.CreateClient();
+        using var scope = factory.Services.CreateScope();
+        var serviceProvider = scope.ServiceProvider;
+        var channel = ActivatorUtilities.CreateInstance<NodeChannelService>(serviceProvider);
+        var streams = serviceProvider.GetRequiredService<NodeStreamRegistry>();
+        using var firstClosed = new CancellationTokenSource();
+        using var secondClosed = new CancellationTokenSource();
+
+        NodeRegister Registration(string node, string cidr, byte fill) => new()
+        {
+            NodeId = node,
+            BackendInstanceId = "backend-" + node,
+            Wireguard = new WireGuardEndpoint
+            {
+                Endpoint = "192.0.2.10:51820",
+                PublicKey = Convert.ToBase64String(Enumerable.Repeat(fill, 32).ToArray()),
+                TunnelCidr = cidr
+            }
+        };
+
+        await Assert.ThrowsAsync<RpcException>(() =>
+            channel.OnRegisterAsync("edge-1", Registration("edge-1", "10.77.20.1/24", 1), default));
+        await channel.OnRegisterAsync("edge-1", Registration("edge-1", "10.77.10.1/24", 1), default);
+        await channel.OnRegisterAsync("edge-2", Registration("edge-2", "10.77.20.1/24", 2), default);
+        streams.Attach("edge-1", "backend-edge-1", new SnapshotWriter(), firstClosed);
+        streams.Attach("edge-2", "backend-edge-2", new SnapshotWriter(), secondClosed);
+
+        string Token(string subject, string scopeValue = "vpn.sessions", string tokenAudience = audience) =>
+            new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
+                issuer, tokenAudience, [new Claim("sub", subject), new Claim("scope", scopeValue)],
+                DateTime.UtcNow.AddMinutes(-2), DateTime.UtcNow.AddMinutes(10),
+                new SigningCredentials(key, SecurityAlgorithms.RsaSha256)));
+
+        HttpRequestMessage Create(string nodeId, string? bearer)
+        {
+            var request = Req(HttpMethod.Post, "/v1/sessions", subject: "forged-header", body: new
+            {
+                nodeId,
+                transport = "wireguard",
+                peerPublicKey = Convert.ToBase64String(Enumerable.Repeat((byte)9, 32).ToArray())
+            }, idempotencyKey: Guid.NewGuid().ToString());
+            if (bearer is not null)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+            }
+            return request;
+        }
+
+        foreach (var rejected in new[] { null, Token("alice", "unrelated"), Token("alice", tokenAudience: "wrong-api") })
+        {
+            using var denied = await client.SendAsync(Create("edge-1", rejected));
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        }
+        using var first = await client.SendAsync(Create("edge-1", Token("alice")));
+        using var second = await client.SendAsync(Create("edge-2", Token("bob")));
+        Assert.Equal(HttpStatusCode.Accepted, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, second.StatusCode);
+        var db = serviceProvider.GetRequiredService<ControlDbContext>();
+        var sessions = await db.Sessions.OrderBy(s => s.NodeId).ToArrayAsync();
+        Assert.Equal(["alice", "bob"], sessions.Select(s => s.OwnerSubject).ToArray());
+        Assert.StartsWith("10.77.10.", sessions[0].VirtualIp!.ToString());
+        Assert.StartsWith("10.77.20.", sessions[1].VirtualIp!.ToString());
     }
 
     [Fact]

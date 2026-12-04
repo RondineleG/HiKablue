@@ -84,6 +84,7 @@ func runWithContext(parent context.Context, args []string, stdout, stderr io.Wri
 	wireGuardCIDR := fs.String("wireguard-cidr", "", "node IPv4 address and CIDR on the WireGuard tunnel")
 	wireGuardEndpoint := fs.String("wireguard-endpoint", "", "advertised IPv4 address and UDP listen port")
 	wireGuardNamespace := fs.String("wireguard-netns", "", "isolated lab namespace for WireGuard operations")
+	wireGuardEgress := fs.String("wireguard-egress", "", "dedicated IPv4 egress device for WireGuard forwarding and NAT")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -127,6 +128,7 @@ func runWithContext(parent context.Context, args []string, stdout, stderr io.Wri
 		wg, err := agent.StartWireGuard(ctx, agent.WireGuardConfig{
 			Interface: *wireGuardInterface, PrivateKey: *wireGuardKey, CIDR: *wireGuardCIDR,
 			Endpoint: *wireGuardEndpoint, StateDir: *stateDir, Namespace: *wireGuardNamespace,
+			Egress: *wireGuardEgress,
 		})
 		if err != nil {
 			fmt.Fprintln(stderr, "vpn-agent: initialize WireGuard:", err)
@@ -156,7 +158,7 @@ func runWithContext(parent context.Context, args []string, stdout, stderr io.Wri
 			}
 		}
 	} else {
-		if *wireGuardKey != "" || *wireGuardCIDR != "" || *wireGuardEndpoint != "" || *wireGuardNamespace != "" {
+		if *wireGuardKey != "" || *wireGuardCIDR != "" || *wireGuardEndpoint != "" || *wireGuardNamespace != "" || *wireGuardEgress != "" {
 			fmt.Fprintln(stderr, "vpn-agent: WireGuard options require -wireguard-interface")
 			return 2
 		}

@@ -153,6 +153,42 @@ func TestWireGuardBackendChangeRequiresAConfirmedProbe(t *testing.T) {
 	}
 }
 
+func TestWireGuardHeartbeatAggregatesTransferCounters(t *testing.T) {
+	handler := &WireGuardHandler{name: "hkwg0"}
+	for _, test := range []struct {
+		name string
+		raw  string
+		err  error
+		want map[string]int64
+	}{
+		{"empty", "", nil, map[string]int64{"rx_bytes": 0, "tx_bytes": 0, "peers": 0}},
+		{"two peers", wgTestKey(1) + "\t7\t13\n" + wgTestKey(2) + "\t5\t19\n", nil,
+			map[string]int64{"rx_bytes": 12, "tx_bytes": 32, "peers": 2}},
+		{"missing device", "", context.DeadlineExceeded, nil},
+		{"invalid key", "invalid 5 10", nil, nil},
+		{"invalid counter", wgTestKey(1) + " -1 0", nil, nil},
+		{"overflow", wgTestKey(1) + " 9223372036854775807 1\n" + wgTestKey(2) + " 1 1", nil, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			handler.command = func(_ context.Context, tool string, args ...string) ([]byte, error) {
+				if tool != "wg" || strings.Join(args, " ") != "show hkwg0 transfer" {
+					t.Fatal("unexpected command", tool, args)
+				}
+				return []byte(test.raw), test.err
+			}
+			got := handler.HeartbeatMetrics(context.Background())
+			if len(got) != len(test.want) || (got == nil) != (test.want == nil) {
+				t.Fatalf("metrics = %v, want %v", got, test.want)
+			}
+			for key, want := range test.want {
+				if value, exists := got[key]; !exists || value != want {
+					t.Fatalf("metric %s = %v, want %v", key, value, want)
+				}
+			}
+		})
+	}
+}
+
 func TestWireGuardStartupRejectsBadConfigurationAndCleansPartialStart(t *testing.T) {
 	ctx := context.Background()
 	cfg := wgTestConfig(t)

@@ -260,9 +260,17 @@ The split tunnel passed in independent Linux network namespaces and across
 two kernels, with the node on a Debian 13 host and the client in a Debian 13
 QEMU VM on an isolated Ethernet link. The second test verified a handshake,
 split routing, bidirectional HTTP traffic, confirmed revocation, lease
-release, and interface cleanup. DNS, IPv6 policy, NAT, MSS clamping, and
-default-route behavior need separate acceptance evidence for the full-tunnel
-profile.
+release, and interface cleanup.
+
+The full-tunnel implementation uses IPv4 policy routing with explicit
+transport and control exceptions, a per-link DNS resolver and an outbound
+IPv6 block. The WireGuard node owns its forwarding and translation rules.
+The session lab exercises TCP MSS and the UDP payload limit separately.
+Use the WireGuard systemd profile to validate packaged upgrade and rollback.
+Authentication uses a configured OpenID Connect issuer, and authenticated
+deployments use disjoint per-node IPv4 pools. Operational acceptance on
+the intended networks requires approval and addresses for those networks.
+[Chapter 7](book/en/ch07-full-tunnel-operation.md)
 
 ## References
 

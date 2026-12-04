@@ -10,6 +10,7 @@ Edições: [English](../en/README.md) · [Español](../es/README.md)
 | 4 | 4 | `ch04-data-plane-crypto` | [O fio cifrado: AEAD, replay e a janela que não perdoa](ch04-data-plane-crypto.md) |
 | 5 | 5 | `ch05-deployment-recovery` | [Reiniciar, recuperar e reverter: tornando o laboratório operável](ch05-deployment-recovery.md) |
 | 6 | 6 | `ch06-wireguard-split-tunnel` | [WireGuard e uma rota explícita de túnel dividido](ch06-wireguard-split-tunnel.md) |
+| 7 | 6 | `ch07-full-tunnel-operation` | [Túnel completo WireGuard e operação do nó](ch07-full-tunnel-operation.md) |
 
 A [especificação de arquitetura](../../vpn-debian-specification.md) define
 o roteiro e os critérios de aceite. `tests/book/check-parity.sh` compara

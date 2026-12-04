@@ -17,7 +17,6 @@ namespace VpnControl.Endpoints.V1.Sessions;
 public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
 {
     private const int V1 = 1;
-    private const string SubjectHeader = "X-Subject";
     private const string SessionTokenHeader = "X-Session-Token";
     private const string IdempotencyHeader = "Idempotency-Key";
     private static readonly string Route = GetVersionedRoute(V1, "sessions");
@@ -55,8 +54,8 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
         [FromServices] ILoggerFactory loggerFactory)
     {
         http.Response.Headers.CacheControl = "no-store";
-        var subject = http.Request.Headers[SubjectHeader].ToString();
-        if (string.IsNullOrWhiteSpace(subject))
+        var subject = await SessionIdentity.ResolveAsync(http, configuration);
+        if (subject is null)
         {
             return Unauthorized();
         }
@@ -69,7 +68,7 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
             loggerFactory.CreateLogger<SessionsEndpoint>(), http.RequestAborted);
     }
 
-    private static Task<IResult> GetAsync(
+    private static async Task<IResult> GetAsync(
         HttpContext http,
         [FromRoute] Guid id,
         [FromServices] IGetSessionUseCase useCase,
@@ -77,14 +76,14 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
         [FromServices] ILoggerFactory loggerFactory)
     {
         http.Response.Headers.CacheControl = "no-store";
-        var subject = http.Request.Headers[SubjectHeader].ToString();
         var sessionToken = http.Request.Headers[SessionTokenHeader].ToString();
         var admin = AdminAuth.IsAuthorized(http.Request, configuration);
-        if (!admin && (string.IsNullOrWhiteSpace(subject) || string.IsNullOrWhiteSpace(sessionToken)))
+        var subject = admin ? "" : await SessionIdentity.ResolveAsync(http, configuration);
+        if (subject is null || (!admin && string.IsNullOrWhiteSpace(sessionToken)))
         {
-            return Task.FromResult(Unauthorized());
+            return Unauthorized();
         }
-        return HandleUseCase(useCase, new GetSessionQuery(id, subject, admin, sessionToken),
+        return await HandleUseCase(useCase, new GetSessionQuery(id, subject, admin, sessionToken),
             loggerFactory.CreateLogger<SessionsEndpoint>(), http.RequestAborted);
     }
 
@@ -96,10 +95,10 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
         [FromServices] ILoggerFactory loggerFactory)
     {
         http.Response.Headers.CacheControl = "no-store";
-        var subject = http.Request.Headers[SubjectHeader].ToString();
         var sessionToken = http.Request.Headers[SessionTokenHeader].ToString();
         var admin = AdminAuth.IsAuthorized(http.Request, configuration);
-        if (!admin && (string.IsNullOrWhiteSpace(subject) || string.IsNullOrWhiteSpace(sessionToken)))
+        var subject = admin ? "" : await SessionIdentity.ResolveAsync(http, configuration);
+        if (subject is null || (!admin && string.IsNullOrWhiteSpace(sessionToken)))
         {
             return Unauthorized();
         }

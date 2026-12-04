@@ -351,11 +351,49 @@ pending/new epoch, and starts a new engine only after the session is active.
 Clients not managed by `vpn-cli` must obtain and install the new keys through
 their authorized client flow; stale keys cannot authenticate packets.
 
+## WireGuard systemd profile
+
+Install `wireguard-tools`, `iproute2`, and `nftables` on the dedicated
+Debian node. Set the node identity and the WireGuard interface address,
+endpoint, and egress in the root-owned `/etc/hikablue/agent.env`.
+For forwarding, configure the dedicated node so that new interfaces inherit
+IPv4 forwarding from `net.ipv4.conf.default.forwarding` and the configured
+egress has IPv4 forwarding enabled. The agent checks both settings and
+owns a separate nftables table for forwarding, MSS, and NAT.
+
+Put the node certificate, its private key, CA certificate, and WireGuard
+private key in an owner-only input directory. Use `wireguard.key` for the
+WireGuard key filename. Provision the encrypted profile and start the
+service on the authorized node.
+
+```bash
+sudo bash deploy/debian/provision-credentials.sh --role wireguard --source-dir /path/to/private/node-credentials
+sudo systemctl start hikablue-wireguard.service
+```
+
+The service runs under the existing agent account with `CAP_NET_ADMIN`.
+The lab agent and the WireGuard service use separate systemd units. Select
+one for the node. Apply the same explicit stop, install, and start sequence
+for upgrade or rollback. To test both releases, run the following command
+in a fresh Debian systemd VM with its external network disconnected.
+
+```bash
+sudo bash tests/deploy/systemd-upgrade.test.sh --wireguard /path/to/release-v1 /path/to/release-v2
+```
+
+The full-tunnel client requires `systemd-resolved` using its
+`127.0.0.53` DNS stub, and uses `--wireguard-full --wireguard-dns
+ADDRESS --wireguard-probe ADDRESS:PORT`. The probe and resolver should
+be reachable only through the intended tunnel. See [Chapter 7](../../book/en/ch07-full-tunnel-operation.md)
+for the packet paths and the isolated acceptance scenario. Use the
+[control-plane configuration](../../control-dotnet/README.md#authenticated-wireguard-sessions)
+to enable real user authentication and per-node pools.
+
 ## Explicit limits
 
-- NAT, MSS clamping, DNS, full tunneling, and production routing require
-  their own acceptance checks. The IPv4 split-tunnel exercise uses the
-  dedicated WireGuard configuration in [Chapter 6](../../book/en/ch06-wireguard-split-tunnel.md).
+- Acceptance for real traffic requires an authorized check in the target
+  network, including the deployment's resolver, identity provider, MTU,
+  firewall, and recovery paths.
 - The custom UDP engine remains lab-only; do not use these units for real
   traffic.
 - The installer does not manage PostgreSQL, issue certificates, or generate

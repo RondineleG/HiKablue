@@ -30,6 +30,10 @@ type Handler interface {
 	EngineHealthy() bool
 }
 
+type heartbeatMetrics interface {
+	HeartbeatMetrics(context.Context) map[string]int64
+}
+
 // ReplayState keeps command history in memory for one node/backend pair.
 // Reuse it only while that backend retains its applied state. The Go
 // process does not persist this history; handlers must remain idempotent.
@@ -281,11 +285,16 @@ func (c *Channel) heartbeatLoop(ctx context.Context, cancel context.CancelFunc,
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			var metrics map[string]int64
+			if collector, ok := c.handler.(heartbeatMetrics); ok {
+				metrics = collector.HeartbeatMetrics(ctx)
+			}
 			msg := &edgev1.AgentMessage{Payload: &edgev1.AgentMessage_Heartbeat{
 				Heartbeat: &edgev1.NodeHeartbeat{
 					BackendInstanceId: c.cfg.BackendInstanceId,
 					AppliedRevision:   atomic.LoadUint64(&c.replay.appliedRevision),
 					EngineHealthy:     c.handler.EngineHealthy(),
+					Metrics:           metrics,
 				},
 			}}
 			c.sendMu.Lock()

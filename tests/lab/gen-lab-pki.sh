@@ -74,6 +74,22 @@ issue_node() {
 
 issue_server() {
     local dir="$1"
+    local address=${2:-}
+    local san='DNS:localhost,IP:127.0.0.1'
+    if [[ -n "$address" ]]; then
+        local -a octets
+        [[ "$address" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die "invalid lab IPv4 address"
+        IFS=. read -r -a octets <<<"$address"
+        local octet
+        for octet in "${octets[@]}"; do
+            ((10#$octet <= 255)) || die "invalid lab IPv4 address"
+        done
+        ((10#${octets[0]} == 10 ||
+            (10#${octets[0]} == 192 && 10#${octets[1]} == 168) ||
+            (10#${octets[0]} == 172 && 10#${octets[1]} >= 16 && 10#${octets[1]} <= 31))) ||
+            die "the additional SAN must be a private lab address"
+        san+=",IP:$address"
+    fi
     [[ -f "$dir/ca/ca.key" && -f "$dir/ca/ca.crt" ]] \
         || die "no CA at $dir/ca — run 'init' first"
     local sd="$dir/server"
@@ -86,15 +102,15 @@ issue_server() {
     openssl x509 -req -in "$sd/server.csr" \
         -CA "$dir/ca/ca.crt" -CAkey "$dir/ca/ca.key" -CAcreateserial \
         -days "$VALID_DAYS" -sha256 \
-        -extfile <(printf 'subjectAltName=DNS:localhost,IP:127.0.0.1
+        -extfile <(printf 'subjectAltName=%s
 keyUsage=critical,digitalSignature
 extendedKeyUsage=serverAuth
 basicConstraints=critical,CA:FALSE
-') \
+' "$san") \
         -out "$sd/server.crt"
     rm -f "$sd/server.csr"
     chmod 600 "$sd/server.crt"
-    echo "issued $sd (server identity: localhost/127.0.0.1)"
+    echo "issued $sd (server identity: $san)"
 }
 
 main() {
@@ -102,7 +118,7 @@ main() {
     case "${1:-}" in
         init)  [[ $# -eq 2 ]] || die "usage: $0 init <outdir>";   init_ca "$2" ;;
         issue) [[ $# -eq 3 ]] || die "usage: $0 issue <outdir> <node-id>"; issue_node "$2" "$3" ;;
-        issue-server) [[ $# -eq 2 ]] || die "usage: $0 issue-server <outdir>"; issue_server "$2" ;;
+        issue-server) [[ $# -eq 2 || $# -eq 3 ]] || die "usage: $0 issue-server <outdir> [private IPv4]"; issue_server "$2" "${3:-}" ;;
         *) die "usage: $0 init <outdir> | issue <outdir> <node-id> | issue-server <outdir>" ;;
     esac
 }

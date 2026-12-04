@@ -103,6 +103,7 @@ The living ebook ships in **English, Spanish, and Brazilian Portuguese**, update
 | 4 — Data-plane crypto | 4 | [read](book/en/ch04-data-plane-crypto.md) | [leer](book/es/ch04-data-plane-crypto.md) | [ler](book/pt-BR/ch04-data-plane-crypto.md) |
 | 5 — Deployment and recovery | 5 | [read](book/en/ch05-deployment-recovery.md) | [leer](book/es/ch05-deployment-recovery.md) | [ler](book/pt-BR/ch05-deployment-recovery.md) |
 | 6 — WireGuard split tunnel | 6 | [read](book/en/ch06-wireguard-split-tunnel.md) | [leer](book/es/ch06-wireguard-split-tunnel.md) | [ler](book/pt-BR/ch06-wireguard-split-tunnel.md) |
+| 7 — WireGuard full tunnel and node operations | 6 | [read](book/en/ch07-full-tunnel-operation.md) | [leer](book/es/ch07-full-tunnel-operation.md) | [ler](book/pt-BR/ch07-full-tunnel-operation.md) |
 
 ## Project documents
 

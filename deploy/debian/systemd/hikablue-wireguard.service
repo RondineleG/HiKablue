@@ -1,0 +1,30 @@
+[Unit]
+Description=HiKablue WireGuard exit node
+Documentation=https://github.com/RondineleG/HiKablue
+After=network-online.target
+Wants=network-online.target
+Conflicts=hikablue-agent.service
+
+[Service]
+Type=simple
+User=hikablue-agent
+Group=hikablue-agent
+EnvironmentFile=/etc/hikablue/agent.env
+LoadCredentialEncrypted=lab-ca.crt:/etc/hikablue/credentials/wireguard/current/lab-ca.crt
+LoadCredentialEncrypted=node.crt:/etc/hikablue/credentials/wireguard/current/node.crt
+LoadCredentialEncrypted=node.key:/etc/hikablue/credentials/wireguard/current/node.key
+LoadCredentialEncrypted=wireguard.key:/etc/hikablue/credentials/wireguard/current/wireguard.key
+ExecStart=/opt/hikablue/current/bin/hikablue-agent-service wireguard
+Restart=always
+RestartSec=1s
+LimitNOFILE=4096
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hikablue/agent-state
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
