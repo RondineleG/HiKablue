@@ -72,6 +72,7 @@ run_step "commit validator" bash .github/scripts/validate-commits.sh
 run_step "diff safety (forbidden patterns)" bash tests/lab/check-diff-safety.sh "$BASE_SHA" "$HEAD_SHA"
 run_step "diff safety self-tests" bash tests/lab/check-diff-safety.test.sh
 run_step "lab PKI issuance tests" bash tests/lab/gen-lab-pki.test.sh
+run_step "operator certificate issuance and renewal" bash tests/deploy/operator-certificates.test.sh
 run_step "deployment install/rollback offline test" bash tests/deploy/install-rollback.test.sh
 run_step "systemd credential staging/rotation test" bash tests/deploy/credentials.test.sh
 run_step "PostgreSQL backup/restore safety test" bash tests/deploy/postgres-backup-restore.test.sh

@@ -96,6 +96,11 @@ else
 fi
 
 cp "$release/systemd/"*.service "$systemd_dir/"
+for timer in "$release/systemd/"*.timer; do
+    if [ -f "$timer" ]; then
+        install -m 0644 "$timer" "$systemd_dir/${timer##*/}"
+    fi
+done
 for sample in "$release/config/"*.sample; do
     name=$(basename "$sample" .sample)
     if [ ! -e "$config_dir/$name" ]; then
@@ -105,7 +110,7 @@ for sample in "$release/config/"*.sample; do
 done
 
 if [ "$real_system" -eq 1 ] && [ "$skip_users" -eq 0 ]; then
-    for user in hikablue-engine hikablue-agent hikablue-control; do
+    for user in hikablue-engine hikablue-agent hikablue-control hikablue-backup; do
         if ! id -u "$user" >/dev/null 2>&1; then
             useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin "$user"
         fi

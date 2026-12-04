@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+: "${DATABASE:?configure DATABASE in /etc/hikablue/backup.env}"
+: "${STATE_DIRECTORY:?backup destination is unavailable}"
+: "${RUNTIME_DIRECTORY:?backup runtime directory is unavailable}"
+: "${CREDENTIALS_DIRECTORY:?backup credential is unavailable}"
+unset PGPASSWORD
+export PGPASSFILE="$RUNTIME_DIRECTORY/pgpass"
+umask 077
+install -m 0600 "$CREDENTIALS_DIRECTORY/pgpass" "$PGPASSFILE"
+run=$(mktemp -d "$STATE_DIRECTORY/.scheduled-XXXXXXXX")
+trap 'rm -rf -- "$run"' EXIT
+name="$(date -u +%Y%m%dT%H%M%SZ)-${run##*-}"
+/opt/hikablue/current/bin/hikablue-backup-postgres --database "$DATABASE" --output-dir "$run/$name"
+mv --no-clobber --no-target-directory "$run/$name" "$STATE_DIRECTORY/$name"
+test ! -e "$run/$name"
+printf 'scheduled PostgreSQL backup published at %s\n' "$STATE_DIRECTORY/$name"

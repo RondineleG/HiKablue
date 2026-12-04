@@ -40,7 +40,10 @@ r2="$tmp/release-v2"
 root="$tmp/root"
 make_release "$r1" v1 first
 make_release "$r2" v2 second
-printf '[Unit]\n# WireGuard profile\n' >"$r2/systemd/hikablue-wireguard.service"
+added_units=(hikablue-wireguard.service hikablue-client.service hikablue-backup.service hikablue-backup.timer)
+for unit in "${added_units[@]}"; do
+    printf '[Unit]\n# Managed operations unit %s\n' "$unit" >"$r2/systemd/$unit"
+done
 chmod -R go-rwx "$r1"
 
 (umask 077; bash "$repo_root/deploy/debian/install.sh" --release "$r1" --root "$root" --no-systemctl >/dev/null)
@@ -74,7 +77,7 @@ bash "$repo_root/deploy/debian/install.sh" --release "$r2" --root "$root" --no-s
 assert_link "$root/opt/hikablue/current" releases/v2
 assert_link "$root/opt/hikablue/previous" releases/v1
 systemd_dir="$root/etc/systemd/system"
-for unit in "$r2"/systemd/*.service; do
+for unit in "$r2"/systemd/*; do
     cmp "$unit" "$systemd_dir/${unit##*/}"
 done
 
@@ -86,7 +89,7 @@ if bash "$repo_root/deploy/debian/rollback.sh" --root "$root" --no-systemctl >/d
 fi
 assert_link "$root/opt/hikablue/current" releases/v2
 assert_link "$root/opt/hikablue/previous" releases/v1
-for unit in "$r2"/systemd/*.service; do
+for unit in "$r2"/systemd/*; do
     cmp "$unit" "$systemd_dir/${unit##*/}"
 done
 mv "$tmp/removed.service" "$previous_unit"
@@ -103,7 +106,7 @@ assert_link "$root/opt/hikablue/previous" releases/v1
 [ -d "$installed_unit" ]
 rmdir "$installed_unit"
 mv "$tmp/installed.service" "$installed_unit"
-for unit in "$r2"/systemd/*.service; do
+for unit in "$r2"/systemd/*; do
     cmp "$unit" "$systemd_dir/${unit##*/}"
 done
 
@@ -114,15 +117,16 @@ for unit in "$r1"/systemd/*.service; do
     cmp "$unit" "$systemd_dir/${unit##*/}"
     [ "$(stat -c %a "$systemd_dir/${unit##*/}")" = 644 ]
 done
-[ ! -e "$systemd_dir/hikablue-wireguard.service" ] || {
-    echo "FAIL: rollback to a release without WireGuard left its unit installed" >&2
-    exit 1
-}
+for unit in "${added_units[@]}"; do
+    [ ! -e "$systemd_dir/$unit" ] || { echo "FAIL: rollback left $unit installed" >&2; exit 1; }
+done
 [ "$(cat "$root/etc/hikablue/engine.env")" = '# operator edit' ]
 
 bash "$repo_root/deploy/debian/rollback.sh" --root "$root" --no-systemctl >/dev/null
 assert_link "$root/opt/hikablue/current" releases/v2
-cmp "$r2/systemd/hikablue-wireguard.service" "$systemd_dir/hikablue-wireguard.service"
+for unit in "${added_units[@]}"; do
+    cmp "$r2/systemd/$unit" "$systemd_dir/$unit"
+done
 printf '[Unit]\n# Installer-independent service\n' >"$systemd_dir/hikablue-wireguard.service"
 bash "$repo_root/deploy/debian/rollback.sh" --root "$root" --no-systemctl >/dev/null
 assert_link "$root/opt/hikablue/current" releases/v1

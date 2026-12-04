@@ -60,11 +60,16 @@ dotnet publish control-dotnet/VpnControl/VpnControl.csproj \
 cp deploy/debian/service-scripts/hikablue-engine-service "$out/bin/"
 cp deploy/debian/service-scripts/hikablue-agent-service "$out/bin/"
 cp deploy/debian/service-scripts/hikablue-control-service "$out/bin/"
+cp deploy/debian/service-scripts/hikablue-client-service "$out/bin/"
+cp deploy/debian/service-scripts/hikablue-backup-service "$out/bin/"
 cp deploy/debian/backup-postgres.sh "$out/bin/hikablue-backup-postgres"
 cp deploy/debian/restore-postgres.sh "$out/bin/hikablue-restore-postgres"
+cp deploy/debian/bootstrap-postgres-replica.sh "$out/bin/hikablue-bootstrap-postgres-replica"
+cp deploy/debian/issue-certificates.sh "$out/bin/hikablue-issue-certificates"
 cp deploy/debian/provision-credentials.sh "$out/bin/hikablue-provision-credentials"
 chmod 0755 "$out/bin/"*
 cp deploy/debian/systemd/*.service "$out/systemd/"
+cp deploy/debian/systemd/*.timer "$out/systemd/"
 cp deploy/debian/config/*.sample "$out/config/"
 
 cat >"$out/VERSION" <<EOF
