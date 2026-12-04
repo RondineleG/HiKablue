@@ -468,7 +468,9 @@ cenários em um contêiner Debian 13 isolado. Os dois clientes acessaram o
 serviço, B continuou conectado durante a revogação de A e o agente
 reiniciado aplicou a expiração local. Os cenários de recuperação do
 [capítulo 5](ch05-deployment-recovery.md) testam a supervisão com
-`vpn-cli` para um cliente. Falta verificar os dois com `vpn-cli`.
+`vpn-cli` para um cliente. O cenário `--two-cli` verifica a revogação com
+dois clientes gerenciados separadamente. O [capítulo de WireGuard](ch06-wireguard-split-tunnel.md)
+repete o exercício com o transporte do kernel.
 
 ## Revisões
 

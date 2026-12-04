@@ -59,5 +59,12 @@ Name branches `feat/<slug>` for additive work and `fix/<slug>` for bug fixes. Us
   finalizes revocation through the pending reset ACK, measures token secrets
   in UTF-8 bytes, binds the Linux engine child to `vpn-cli` with a parent-death
   signal, and requires a fresh empty PostgreSQL restore target. The lab
-  observed TUN and route cleanup after abrupt client termination. Do not
-  advance milestone 6.
+  observed TUN and route cleanup after abrupt client termination.
+  `tests/deploy/systemd-upgrade.test.sh` passed install, upgrade, and rollback
+  with the packaged units on an isolated Debian 13 VM.
+- **Milestone 6 (WireGuard IPv4 split tunnel) validated in the isolated lab.**
+  Go owns the WireGuard interface and checks peer changes against the kernel.
+  The Rust CLI generates WireGuard keys locally and installs one explicit
+  private IPv4 route. C# leases addresses and distributes public key material
+  only. `tests/lab/session-e2e.sh --wireguard` verifies two clients, HTTP,
+  and targeted revocation. Full tunneling remains separate acceptance work.

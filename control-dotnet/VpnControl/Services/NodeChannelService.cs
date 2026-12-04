@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Google.Protobuf;
@@ -118,6 +120,15 @@ public sealed class NodeChannelService(
     public async Task OnRegisterAsync(string nodeId, NodeRegister register,
         CancellationToken ct, string? streamEpoch = null)
     {
+        var wireGuard = register.Wireguard;
+        if (wireGuard is not null &&
+            (!SessionProvisioning.IsWireGuardPublicKey(wireGuard.PublicKey) ||
+             !IPEndPoint.TryParse(wireGuard.Endpoint, out var endpoint) ||
+             endpoint.AddressFamily != AddressFamily.InterNetwork || endpoint.Port == 0 ||
+             endpoint.Address.Equals(IPAddress.Any) || endpoint.Address.GetAddressBytes()[0] >= 224))
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "invalid WireGuard registration"));
+        }
         var now = DateTimeOffset.UtcNow;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
@@ -146,13 +157,30 @@ public sealed class NodeChannelService(
         }
 
         var previousBackendInstanceId = nodeRow?.BackendInstanceId;
+        if (nodeRow is not null &&
+            (nodeRow.WireGuardPublicKey != wireGuard?.PublicKey || nodeRow.WireGuardEndpoint != wireGuard?.Endpoint))
+        {
+            var changedTransport = (nodeRow.WireGuardPublicKey is null) != (wireGuard is null);
+            if (previousBackendInstanceId == register.BackendInstanceId ||
+                (changedTransport && await db.Sessions.AnyAsync(s => s.NodeId == nodeId &&
+                    (s.Status == SessionStatus.Pending || s.Status == SessionStatus.Active ||
+                     s.Status == SessionStatus.Revoking), ct)))
+            {
+                throw new RpcException(new Status(StatusCode.FailedPrecondition,
+                    "WireGuard configuration changes require a new backend and transport changes require no live sessions"));
+            }
+        }
         await db.Database.ExecuteSqlAsync($"""
-            INSERT INTO nodes (node_id, backend_instance_id, registered_at, last_seen_at, engine_healthy, desired_revision)
-            VALUES ({nodeId}, {register.BackendInstanceId}, {now}, {now}, {true}, 0)
+            INSERT INTO nodes (node_id, backend_instance_id, registered_at, last_seen_at, engine_healthy, desired_revision,
+                               wireguard_public_key, wireguard_endpoint)
+            VALUES ({nodeId}, {register.BackendInstanceId}, {now}, {now}, {true}, 0,
+                    {wireGuard?.PublicKey}, {wireGuard?.Endpoint})
             ON CONFLICT (node_id) DO UPDATE SET
                 backend_instance_id = EXCLUDED.backend_instance_id,
                 last_seen_at = EXCLUDED.last_seen_at,
-                engine_healthy = EXCLUDED.engine_healthy
+                engine_healthy = EXCLUDED.engine_healthy,
+                wireguard_public_key = EXCLUDED.wireguard_public_key,
+                wireguard_endpoint = EXCLUDED.wireguard_endpoint
             """, ct);
 
         var backendRestarted = previousBackendInstanceId is not null &&
@@ -171,7 +199,7 @@ public sealed class NodeChannelService(
             var rekeyableSessions = restartedSessions
                 .Where(s => s.Status is SessionStatus.Pending or SessionStatus.Active)
                 .ToArray();
-            var usedIndexes = rekeyableSessions.Length == 0
+            var usedIndexes = wireGuard is not null || rekeyableSessions.Length == 0
                 ? new HashSet<uint>()
                 : await SessionProvisioning.LoadUsedWireIndexesAsync(db, ct);
             var usedLabSessionIds = rekeyableSessions.Length == 0
@@ -195,17 +223,15 @@ public sealed class NodeChannelService(
                     continue;
                 }
 
-                var (senderIndex, peerIndex) =
-                    SessionProvisioning.AllocateWireIndexes(usedIndexes);
-                var (egressKey, ingressKey) = SessionProvisioning.CreateDirectionalKeys();
                 session.LabSessionId =
                     SessionProvisioning.AllocateLabSessionId(usedLabSessionIds);
                 nextKeyEpoch = checked(nextKeyEpoch + 1);
                 session.KeyEpoch = nextKeyEpoch;
-                session.EgressKey = egressKey;
-                session.IngressKey = ingressKey;
-                session.SenderIndex = senderIndex;
-                session.PeerIndex = peerIndex;
+                if (session.Transport != SessionProvisioning.WireGuardTransport)
+                {
+                    (session.SenderIndex, session.PeerIndex) = SessionProvisioning.AllocateWireIndexes(usedIndexes);
+                    (session.EgressKey, session.IngressKey) = SessionProvisioning.CreateDirectionalKeys();
+                }
                 session.Status = SessionStatus.Pending;
                 session.FailureReason = null;
                 session.UpdatedAt = now;

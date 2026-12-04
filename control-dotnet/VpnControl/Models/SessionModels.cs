@@ -6,7 +6,10 @@ namespace VpnControl.Models;
 public sealed record CreateSessionRequest(
     string? NodeId = null,
     string? PeerPublicKey = null,
-    int? TtlSeconds = null);
+    int? TtlSeconds = null,
+    string? Transport = null);
+
+public sealed record WireGuardConfiguration(string PublicKey, string Endpoint);
 
 /// What the session endpoints return. statusUrl is self-referential so a
 /// 202 poller needs no URL knowledge; virtualIp stays null until the lease
@@ -27,4 +30,6 @@ public sealed record SessionView(
     uint? PeerIndex = null,
     string? SessionToken = null,
     long KeyEpoch = 0,
-    string? BackendInstanceId = null);
+    string? BackendInstanceId = null,
+    string Transport = "lab",
+    WireGuardConfiguration? WireGuard = null);

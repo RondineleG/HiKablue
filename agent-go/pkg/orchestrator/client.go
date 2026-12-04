@@ -11,6 +11,7 @@ import (
 	"os"
 	"time"
 
+	edgev1 "github.com/RondineleG/HiKablue/agent-go/gen/edge/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials"
@@ -31,6 +32,7 @@ type Config struct {
 	// BackendInstanceId identifies the running backend. The caller provides
 	// a new ID when the backend restarts or loses its applied state.
 	BackendInstanceId string
+	WireGuard         *edgev1.WireGuardEndpoint
 	// AgentVersion is reported on NodeRegister.
 	AgentVersion string
 	// HeartbeatInterval overrides the 10s default heartbeat cadence

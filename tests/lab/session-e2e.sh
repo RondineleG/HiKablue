@@ -12,6 +12,8 @@
 #
 # Usage:
 #   tests/lab/session-e2e.sh                    normal revocation acceptance
+#   tests/lab/session-e2e.sh --two-cli          revocation with two vpn-cli managers
+#   tests/lab/session-e2e.sh --wireguard        IPv4 split tunnel with kernel WireGuard
 #   tests/lab/session-e2e.sh --drop             gRPC interruption/reconciliation
 #   tests/lab/session-e2e.sh --expire-restart   local expiry across agent restart
 #   tests/lab/session-e2e.sh --engine-restart   same-session client rekey
@@ -26,13 +28,19 @@ cd "$repo_root"
 
 MODE=normal
 SUPERVISE_A=0
+REKEY_A=0
 case "${1:-normal}" in
     normal|--normal) MODE=normal ;;
+    --two-cli|--wireguard) MODE=${1#--}; SUPERVISE_A=1 ;;
     --drop) MODE=drop ;;
     --expire-restart) MODE=expire-restart ;;
-    --engine-restart|--database-restore) MODE=${1#--}; SUPERVISE_A=1 ;;
-    *) echo "usage: $0 [--drop|--expire-restart|--engine-restart|--database-restore]" >&2; exit 2 ;;
+    --engine-restart|--database-restore) MODE=${1#--}; SUPERVISE_A=1; REKEY_A=1 ;;
+    *) echo "usage: $0 [--two-cli|--wireguard|--drop|--expire-restart|--engine-restart|--database-restore]" >&2; exit 2 ;;
 esac
+if [ "$MODE" = wireguard ] && ! command -v wg >/dev/null; then
+    echo "wireguard-tools and kernel WireGuard support are required" >&2
+    exit 1
+fi
 
 RUN_DIR=$(mktemp -d /tmp/hk-m4-session.XXXXXX)
 chmod 700 "$RUN_DIR"
@@ -50,6 +58,7 @@ AGENT_PID=""
 BLOOP_PID=""
 HTTP_PID=""
 SERVER_ENGINE_PID=""
+WG_AGENT_PID=""
 lab_scope_init
 
 read -r CTRL_PORT PROXY_PORT PGPORT < <(python3 - <<'PY'
@@ -167,7 +176,7 @@ psql_lab() {
 }
 
 node_registered() {
-    api "$CTRL_URL/v1/nodes" | grep -q exit-node
+    api "$CTRL_URL/v1/nodes" -H "X-Admin-Token: $ADMIN_TOKEN" | grep -q exit-node
 }
 
 log "build"
@@ -262,7 +271,7 @@ start_control() {
             exec dotnet bin/Debug/net10.0/VpnControl.dll
     ) >"$log_file" 2>&1 &
     CTRL_PID=$!
-    wait_for 20 curl --cacert "$RUN_DIR/pki/ca/ca.crt" -sf "$CTRL_URL/v1/nodes" \
+    wait_for 20 curl --cacert "$RUN_DIR/pki/ca/ca.crt" -sf "$CTRL_URL/health/ready" \
         || { tail -60 "$log_file" >&2; fail "control plane did not start"; }
 }
 
@@ -288,7 +297,9 @@ stop_exit_engine() {
 }
 
 log "exit engine"
-start_exit_engine "$SERVER_LOG"
+if [ "$MODE" != wireguard ]; then
+    start_exit_engine "$SERVER_LOG"
+fi
 
 start_proxy() {
     local delay_ms=$1 log_file=$2
@@ -304,14 +315,27 @@ stop_proxy() {
 
 start_agent() {
     local target_port=$1 log_file=$2
-    "$AGENT" -serve -orchestrator "127.0.0.1:$target_port" \
-        -ca "$RUN_DIR/pki/ca/ca.crt" \
-        -cert "$RUN_DIR/pki/nodes/exit-node/node.crt" \
-        -key "$RUN_DIR/pki/nodes/exit-node/node.key" \
-        -node-id exit-node \
+    local flags=(-serve -orchestrator "127.0.0.1:$target_port"
+        -ca "$RUN_DIR/pki/ca/ca.crt"
+        -cert "$RUN_DIR/pki/nodes/exit-node/node.crt"
+        -key "$RUN_DIR/pki/nodes/exit-node/node.key"
+        -node-id exit-node -state-dir "$RUN_DIR/agent-state")
+    if [ "$MODE" = wireguard ]; then
+        wg genkey > "$RUN_DIR/node-wireguard.key"
+        lab_as_root sh -c 'pidfile=$1; shift; echo "$$" >"$pidfile"; exec "$@"' \
+            sh "$RUN_DIR/wireguard-agent.pid" "$AGENT" "${flags[@]}" \
+            -wireguard-interface hkwg0 -wireguard-cidr 10.80.1.1/24 \
+            -wireguard-private-key "$RUN_DIR/node-wireguard.key" \
+            -wireguard-endpoint 192.168.50.1:51820 -wireguard-netns "$NS_EXIT" \
+            >"$log_file" 2>&1 &
+        wait_for 10 test -s "$RUN_DIR/wireguard-agent.pid" || fail "WireGuard agent did not start"
+        WG_AGENT_PID=$(lab_as_root cat "$RUN_DIR/wireguard-agent.pid")
+        lab_register_root_pid "$WG_AGENT_PID" "$RUN_DIR"
+        return
+    fi
+    "$AGENT" "${flags[@]}" \
         -metrics-sock "$RUN_DIR/server-metrics.sock" \
         -control-sock "$RUN_DIR/server-control.sock" \
-        -state-dir "$RUN_DIR/agent-state" \
         >"$log_file" 2>&1 &
     AGENT_PID=$!
 }
@@ -323,7 +347,10 @@ stop_agent() {
 }
 
 TARGET_PORT=$CTRL_PORT
-if [ "$MODE" != normal ]; then
+if [ "$MODE" = wireguard ]; then
+    start_proxy 0 "$RUN_DIR/proxy.log"
+    TARGET_PORT=$PROXY_PORT
+elif [ "$MODE" != normal ] && [ "$MODE" != two-cli ]; then
     start_proxy 900 "$RUN_DIR/proxy.log"
     TARGET_PORT=$PROXY_PORT
 fi
@@ -413,6 +440,10 @@ start_client_supervisor() {
     local info_file="$RUN_DIR/$tag-session-info.json"
     local log_file="$RUN_DIR/$tag-cli.log"
     local session_id token manager_pid_file manager_pid metrics_sock engine_pid_file
+    local transport=(--peer 10.80.1.1 --tun-prefix 24 --engine "$ENGINE")
+    if [ "$MODE" = wireguard ]; then
+        transport=(--wireguard-route 10.80.1.100/32)
+    fi
 
     lab_as_root "$VPN_CLI" \
         --control-url "$CTRL_URL" \
@@ -420,11 +451,9 @@ start_client_supervisor() {
         --subject "$subject" \
         --ca-cert "$RUN_DIR/pki/ca/ca.crt" \
         --remote 192.168.50.1:51820 \
-        --peer 10.80.1.1 \
-        --tun-prefix 24 \
+        "${transport[@]}" \
         --tun-name tun0 \
         --netns "$ns" \
-        --engine "$ENGINE" \
         --state-dir "$state_dir" \
         --session-info "$info_file" \
         >"$log_file" 2>&1 &
@@ -450,6 +479,11 @@ start_client_supervisor() {
     manager_pid=$(lab_as_root cat "$manager_pid_file")
     lab_register_root_pid "$manager_pid" "$RUN_DIR"
 
+    if [ "$MODE" = wireguard ]; then
+        wait_for_tenths 100 lab_as_root ip -n "$ns" link show dev tun0 ||
+            fail "$tag WireGuard interface did not start"
+        return
+    fi
     engine_pid_file="$state_dir/$session_id/engine.pid"
     wait_for_tenths 150 lab_as_root test -s "$engine_pid_file" || {
         cat "$log_file" >&2
@@ -549,6 +583,62 @@ b_monitor_counts() {
     FAIL_COUNT=$(grep -c '^fail$' "$RUN_DIR/b-continuous.log" || true)
 }
 
+wireguard_guard_reconciled() {
+    local command_id=$1
+    [ "$(psql_lab "select status from outbox where command_id='$command_id'")" = acked ]
+}
+
+verify_wireguard_override() {
+    local extra_ip=10.80.1.250 extra_key previous_revision old_proxy_pid command_id path preview approval status
+    while [ "$extra_ip" = "$A_IP" ] || [ "$extra_ip" = "$B_IP" ]; do
+        extra_ip="10.80.1.$(( ${extra_ip##*.} + 1 ))"
+    done
+    extra_key=$(wg genkey | wg pubkey)
+    lab_as_root ip netns exec "$NS_EXIT" wg set hkwg0 peer "$extra_key" allowed-ips "$extra_ip/32"
+
+    # Reconnect only the control stream while retaining the same kernel state.
+    # The desired snapshot omits the test peer, so removing one of three
+    # peers requires an explicit operator approval.
+    previous_revision=$(psql_lab "select desired_revision from nodes where node_id='exit-node'")
+    old_proxy_pid=$PROXY_PID
+    stop_proxy
+    wait "$old_proxy_pid" || true
+    start_proxy 0 "$RUN_DIR/proxy-override.log"
+    local _
+    for _ in $(seq 200); do
+        # A retry proves the first attempt returned an error while the stream was active.
+        command_id=$(psql_lab "
+            select command_id from outbox
+            where node_id='exit-node' and command_type='SyncState'
+              and revision > $previous_revision
+              and ((status='pending' and attempts > 0) or (status='sent' and attempts > 1))
+            order by revision desc limit 1")
+        [ -n "$command_id" ] && break
+        sleep 0.1
+    done
+    [ -n "$command_id" ] || {
+        psql_lab "select revision, status, attempts from outbox where node_id='exit-node' and command_type='SyncState'" >&2
+        tail -n 20 "$AGENT_LOG" >&2
+        fail "no guarded snapshot was retried by the WireGuard agent"
+    }
+    path="$CTRL_URL/v1/nodes/exit-node/snapshots/$command_id"
+    preview=$(api -H "X-Admin-Token: $ADMIN_TOKEN" "$path") || fail "snapshot inspection failed"
+    [ "$(jq -r '.peers | length' <<<"$preview")" = 2 ] || fail "snapshot does not describe the desired sessions"
+    approval=$(jq -c '{backendInstanceId, revision, sha256, reason:"remove the synthetic drift peer"}' <<<"$preview")
+    status=$(curl --cacert "$RUN_DIR/pki/ca/ca.crt" -sS -o /dev/null -w '%{http_code}' \
+        -H 'Content-Type: application/json' -d "$approval" "$path/authorize")
+    [ "$status" = 401 ] || fail "snapshot override accepted missing administrator credentials"
+    lab_as_root ip netns exec "$NS_EXIT" wg show hkwg0 peers | grep -Fxq "$extra_key" ||
+        fail "deletion guard failed to preserve the peer before approval"
+    api -H "X-Admin-Token: $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+        -d "$approval" "$path/authorize" || fail "exact snapshot approval failed"
+    wait_for 50 wireguard_guard_reconciled "$command_id" || fail "approved snapshot was not acknowledged"
+    if lab_as_root ip netns exec "$NS_EXIT" wg show hkwg0 peers | grep -Fxq "$extra_key"; then
+        fail "approved snapshot did not remove the drift peer"
+    fi
+    echo "  OBSERVED: the deletion guard preserved the test peer until the exact snapshot was authorized"
+}
+
 log "direct-path probe before tunnel"
 if curl_client "$NS_A" >/dev/null; then
     fail "test service is reachable without the tunnel"
@@ -564,7 +654,7 @@ if [ "$SUPERVISE_A" = 1 ]; then
     A_EXPIRES_AT=$(client_info_field "$RUN_DIR/client-a-session-info.json" '.expiresAt')
     A_INITIAL_EPOCH=$(client_info_field "$RUN_DIR/client-a-session-info.json" '.keyEpoch')
     [ "$(session_epoch "$A_ID" alice "$A_TOKEN")" = "$A_INITIAL_EPOCH" ] ||
-        fail "vpn-cli session epoch changed before backend restart"
+        fail "vpn-cli session epoch changed during initial provisioning"
 else
     if [ "$MODE" = expire-restart ]; then
         create_session alice "$RUN_DIR/session-a.json" 20
@@ -577,11 +667,20 @@ else
     A_EXPIRES_AT=$(jq -r '.data.expiresAt' "$RUN_DIR/session-a.json")
     A_INITIAL_EPOCH=$(jq -r '.data.keyEpoch' "$RUN_DIR/session-a.json")
 fi
-create_session bob "$RUN_DIR/session-b.json" 180
-B_ID=$(jq -r '.data.sessionId' "$RUN_DIR/session-b.json")
-B_TOKEN=$(jq -r '.data.sessionToken' "$RUN_DIR/session-b.json.bootstrap")
-B_IP=$(jq -r '.data.virtualIp' "$RUN_DIR/session-b.json")
-B_INITIAL_EPOCH=$(jq -r '.data.keyEpoch' "$RUN_DIR/session-b.json")
+if [ "$MODE" = two-cli ] || [ "$MODE" = wireguard ]; then
+    start_client_supervisor "$NS_B" bob client-b
+    B_ID=$(client_info_field "$RUN_DIR/client-b-session-info.json" '.sessionId')
+    B_TOKEN=$(client_info_field "$RUN_DIR/client-b-session-info.json" '.sessionToken')
+    B_IP=$(client_info_field "$RUN_DIR/client-b-session-info.json" '.virtualIp')
+    B_INITIAL_EPOCH=$(client_info_field "$RUN_DIR/client-b-session-info.json" '.keyEpoch')
+else
+    create_session bob "$RUN_DIR/session-b.json" 180
+    B_ID=$(jq -r '.data.sessionId' "$RUN_DIR/session-b.json")
+    B_TOKEN=$(jq -r '.data.sessionToken' "$RUN_DIR/session-b.json.bootstrap")
+    B_IP=$(jq -r '.data.virtualIp' "$RUN_DIR/session-b.json")
+    B_INITIAL_EPOCH=$(jq -r '.data.keyEpoch' "$RUN_DIR/session-b.json")
+    start_client "$NS_B" "$RUN_DIR/session-b.json.bootstrap" tun0 client-b
+fi
 [ -n "$A_ID" ] && [ -n "$B_ID" ] || fail "session IDs missing"
 [ "$A_ID" != "$B_ID" ] || fail "clients received the same session ID"
 [ -n "$B_ID" ] || fail "session B id missing"
@@ -595,14 +694,41 @@ echo "  OBSERVED: A=$A_IP B=$B_IP; both pending until ACK, then active"
 if [ "$SUPERVISE_A" = 0 ]; then
     start_client "$NS_A" "$RUN_DIR/session-a.json.bootstrap" tun0 client-a
 fi
-start_client "$NS_B" "$RUN_DIR/session-b.json.bootstrap" tun0 client-b
 
 log "HTTP connectivity over both tunnels"
 [ "$(curl_client "$NS_A")" = "hikablue-m4-ok" ] || fail "client A did not receive the expected HTTP body"
 [ "$(curl_client "$NS_B")" = "hikablue-m4-ok" ] || fail "client B did not receive the expected HTTP body"
 echo "  OBSERVED: clients A and B received hikablue-m4-ok through the tunnel"
 
-if [ "$SUPERVISE_A" = 1 ]; then
+if [ "$MODE" = wireguard ]; then
+    [ "$(psql_lab "select count(*) from sessions where transport='wireguard' and egress_key is null and ingress_key is null")" = 2 ] ||
+        fail "control plane persisted transport key material for a WireGuard session"
+    [ "$(psql_lab "select count(*) from outbox where command_type='ProvisionPeer' and payload ? 'key_material'")" = 0 ] ||
+        fail "WireGuard provisioning outbox contains lab key material"
+    for client_link in "$NS_A:$A_PEER_IF" "$NS_B:$B_PEER_IF"; do
+        client_ns=${client_link%:*}
+        underlay_interface=${client_link#*:}
+        [ -z "$(lab_as_root ip -n "$client_ns" -4 route show default)" ] ||
+            fail "WireGuard client installed a default route"
+        lab_as_root ip -n "$client_ns" -4 route get 192.168.50.1 | grep -Fq "dev $underlay_interface" ||
+            fail "the WireGuard endpoint route left the lab underlay"
+        lab_as_root ip -n "$client_ns" -4 route get 10.80.1.100 | grep -Fq 'dev tun0' ||
+            fail "the selected service route did not enter the WireGuard interface"
+    done
+    [ "$(lab_as_root ip netns exec "$NS_A" wg show tun0 public-key)" = "$(psql_lab "select peer_public_key from sessions where session_id='$A_ID'")" ] ||
+        fail "the local WireGuard key does not match A's public key in the control plane"
+    [ "$(lab_as_root ip netns exec "$NS_B" wg show tun0 public-key)" = "$(psql_lab "select peer_public_key from sessions where session_id='$B_ID'")" ] ||
+        fail "the local WireGuard key does not match B's public key in the control plane"
+    [ "$(lab_as_root ip netns exec "$NS_EXIT" wg show hkwg0 latest-handshakes | awk '$2 > 0 {count++} END {print count+0}')" = 2 ] ||
+        fail "WireGuard handshakes did not complete for both clients"
+    lab_as_root ip netns exec "$NS_EXIT" wg show hkwg0 transfer |
+        awk '$2 > 0 && $3 > 0 {count++} END {exit count != 2}' ||
+        fail "the WireGuard node did not observe bidirectional traffic for each client"
+    echo "  OBSERVED: two WireGuard handshakes and HTTP over split routes with public-key-only provisioning"
+    verify_wireguard_override
+fi
+
+if [ "$REKEY_A" = 1 ]; then
     log "restart the exit engine and rekey the same client session"
     OLD_BACKEND=$(psql_lab "select backend_instance_id from nodes where node_id='exit-node'")
     [ -n "$OLD_BACKEND" ] || fail "initial backend instance id missing"
@@ -906,8 +1032,28 @@ else
     [ "$OK_COUNT" -gt "$BEFORE" ] || fail "client B did not continue receiving responses through reconciliation"
     [ "$FAIL_COUNT" -eq 0 ] || fail "client B observed $FAIL_COUNT failed responses through reconciliation"
     echo "  OBSERVED: B survived through revocation and reconciliation without a failed response"
+    if [ "$MODE" = two-cli ] || [ "$MODE" = wireguard ]; then
+        wait_for 10 lab_as_root ip -n "$NS_A" link show dev lo ||
+            fail "cannot inspect client A namespace"
+        wait_for 10 lab_as_root test ! -e "$RUN_DIR/client-a-state/$A_ID/manager.pid" ||
+            fail "client A manager did not shut down"
+        if lab_as_root ip -n "$NS_A" link show dev tun0 >/dev/null 2>&1; then
+            fail "client A tunnel survived revocation"
+        fi
+        session_is_active "$B_ID" bob "$B_TOKEN" || fail "client B was not active after revocation"
+        echo "  OBSERVED: both vpn-cli managers provisioned sessions and only A removed its tunnel"
+    fi
 fi
 
 log "forwarding metrics"
-"$AGENT" --metrics-sock "$RUN_DIR/server-metrics.sock" | tee "$RUN_DIR/server-metrics.json"
+if [ "$MODE" = wireguard ]; then
+    lab_as_root ip netns exec "$NS_EXIT" wg show hkwg0 transfer
+    stop_root_owned_pid "$WG_AGENT_PID" TERM || fail "WireGuard agent did not exit"
+    if lab_as_root ip -n "$NS_EXIT" link show dev hkwg0 >/dev/null 2>&1; then
+        fail "the agent left its WireGuard interface installed"
+    fi
+    echo "  OBSERVED: the WireGuard agent removed its owned interface on exit"
+else
+    "$AGENT" --metrics-sock "$RUN_DIR/server-metrics.sock" | tee "$RUN_DIR/server-metrics.json"
+fi
 echo "session-e2e ($MODE): PASS"

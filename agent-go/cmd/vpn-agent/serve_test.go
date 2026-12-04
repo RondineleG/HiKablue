@@ -306,3 +306,92 @@ func TestServeRejectsCorruptExpiryState(t *testing.T) {
 		t.Fatalf("exit %d stderr %q", code, errout.String())
 	}
 }
+
+func TestWireGuardServeCleansUpWhenStoppedOrOwnershipDisappears(t *testing.T) {
+	for _, loseOwnership := range []bool{false, true} {
+		t.Run(map[bool]string{false: "shutdown", true: "lost backend"}[loseOwnership], func(t *testing.T) {
+			dir := t.TempDir()
+			ca, cert, key := writeTestPKI(t, dir)
+			link := filepath.Join(dir, "link-state")
+			t.Setenv("HIKABLUE_WG_FIXTURE_LINK", link)
+			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+			scripts := map[string]string{
+				"ip": `#!/bin/sh
+if [ "$1" = netns ]; then shift 3; exec "$@"; fi
+case "$*" in
+'-json link show')
+    if [ -s "$HIKABLUE_WG_FIXTURE_LINK" ]; then
+        printf '[{"ifname":"hkwg0","ifalias":"%s"}]\n' "$(cat "$HIKABLUE_WG_FIXTURE_LINK")"
+    else
+        printf '[]\n'
+    fi;;
+'link add dev hkwg0 type wireguard') ;;
+'link set dev hkwg0 alias '*) printf '%s\n' "$6" > "$HIKABLUE_WG_FIXTURE_LINK";;
+'address add 10.80.1.1/24 dev hkwg0'|'link set dev hkwg0 up') ;;
+'link delete dev hkwg0') truncate -s 0 "$HIKABLUE_WG_FIXTURE_LINK";;
+*) exit 1;;
+esac
+`,
+				"wg": `#!/bin/sh
+case "$*" in
+'show hkwg0 public-key') printf 'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n';;
+'set hkwg0 listen-port 51820 private-key '*) ;;
+*) exit 1;;
+esac
+`,
+			}
+			for program, script := range scripts {
+				if err := os.WriteFile(filepath.Join(dir, program), []byte(script), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			privateKey := filepath.Join(dir, "wireguard-key")
+			if err := os.WriteFile(privateKey, []byte("test fixture"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			address := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}
+			listener, err := net.ListenTCP("tcp4", address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			_ = listener.SetDeadline(time.Now().Add(3 * time.Second))
+			var errorOutput bytes.Buffer
+			done := make(chan int, 1)
+			go func() {
+				done <- runWithContext(ctx, []string{
+					"-serve", "-orchestrator", listener.Addr().String(), "-ca", ca, "-cert", cert,
+					"-key", key, "-node-id", "exit-node", "-state-dir", filepath.Join(dir, "state"),
+					"-wireguard-interface", "hkwg0", "-wireguard-private-key", privateKey,
+					"-wireguard-cidr", "10.80.1.1/24", "-wireguard-endpoint", "192.168.50.1:51820",
+					"-wireguard-netns", "isolated",
+				}, io.Discard, &errorOutput)
+			}()
+			connection, err := listener.AcceptTCP()
+			if err != nil {
+				t.Fatalf("WireGuard agent never opened its control connection: %v", err)
+			}
+			defer connection.Close()
+			if loseOwnership {
+				if err := os.Truncate(link, 0); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				cancel()
+			}
+			select {
+			case code := <-done:
+				if code != 0 || (loseOwnership && !bytes.Contains(errorOutput.Bytes(), []byte("backend instance changed"))) {
+					t.Fatalf("unexpected exit %d: %s", code, &errorOutput)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("agent failed to exit")
+			}
+			if data, err := os.ReadFile(link); err != nil || len(data) != 0 {
+				t.Fatalf("link remained after shutdown: %q %v", data, err)
+			}
+		})
+	}
+}

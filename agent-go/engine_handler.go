@@ -129,6 +129,10 @@ func persistExpiryFile(path string, peers map[uint32]time.Time) error {
 	if err != nil {
 		return err
 	}
+	return writePrivateState(path, raw)
+}
+
+func writePrivateState(path string, raw []byte) error {
 	file, err := os.CreateTemp(filepath.Dir(path), ".expiry-*.tmp")
 	if err != nil {
 		return fmt.Errorf("write expiry state: %w", err)
@@ -284,38 +288,49 @@ func (h *EngineHandler) RevokePeer(ctx context.Context, p *edgev1.RevokePeer) er
 	return nil
 }
 
-// SyncState reconciles drift without ever reconstructing keys from a
-// snapshot. Snapshots carry key references only; peers missing locally are a
-// backend/provisioning error for the control plane, not something the agent
-// can invent key material for. Extra local peers are revoked, subject to the
-// specification's deletion guard.
-func (h *EngineHandler) SyncState(ctx context.Context, p *edgev1.SyncState) error {
+// decodeSnapshot checks the exact serialized bytes before either backend can
+// use the desired peer list.
+func decodeSnapshot(p *edgev1.SyncState) (*edgev1.PeerList, error) {
 	if p == nil || p.Snapshot == nil {
-		return fmt.Errorf("missing snapshot")
+		return nil, fmt.Errorf("missing snapshot")
 	}
 	snap := p.Snapshot
 	if int(snap.SerializedLength) != len(snap.PeerList) {
-		return fmt.Errorf("snapshot serialized_length %d != %d", snap.SerializedLength, len(snap.PeerList))
+		return nil, fmt.Errorf("snapshot serialized_length %d != %d", snap.SerializedLength, len(snap.PeerList))
 	}
 	digest := sha256.Sum256(snap.PeerList)
 	if !bytes.Equal(digest[:], snap.Sha256Digest) {
-		return fmt.Errorf("snapshot sha256 digest mismatch")
+		return nil, fmt.Errorf("snapshot sha256 digest mismatch")
 	}
 	var list edgev1.PeerList
 	if err := proto.Unmarshal(snap.PeerList, &list); err != nil {
-		return fmt.Errorf("decode snapshot peer_list: %w", err)
+		return nil, fmt.Errorf("decode snapshot peer_list: %w", err)
 	}
 	if int(snap.DeclaredPeerCount) != len(list.Peers) {
-		return fmt.Errorf("snapshot declared_peer_count %d != decoded %d", snap.DeclaredPeerCount, len(list.Peers))
+		return nil, fmt.Errorf("snapshot declared_peer_count %d != decoded %d", snap.DeclaredPeerCount, len(list.Peers))
 	}
 	desired := make(map[uint32]bool, len(list.Peers))
 	for _, peer := range list.Peers {
 		if err := validatePeer(peer); err != nil {
-			return fmt.Errorf("invalid snapshot peer: %w", err)
+			return nil, fmt.Errorf("invalid snapshot peer: %w", err)
 		}
 		if desired[peer.LabSessionId] {
-			return fmt.Errorf("snapshot repeats lab_session_id %d", peer.LabSessionId)
+			return nil, fmt.Errorf("snapshot repeats lab_session_id %d", peer.LabSessionId)
 		}
+		desired[peer.LabSessionId] = true
+	}
+
+	return &list, nil
+}
+
+// SyncState reconciles drift without reconstructing keys from references.
+func (h *EngineHandler) SyncState(ctx context.Context, p *edgev1.SyncState) error {
+	list, err := decodeSnapshot(p)
+	if err != nil {
+		return err
+	}
+	desired := make(map[uint32]bool, len(list.Peers))
+	for _, peer := range list.Peers {
 		desired[peer.LabSessionId] = true
 	}
 
@@ -337,7 +352,7 @@ func (h *EngineHandler) SyncState(ctx context.Context, p *edgev1.SyncState) erro
 			deletions++
 		}
 	}
-	guarded := len(local) > 0 && (deletions*5 > len(local) || (len(desired) == 0 && deletions > 0))
+	guarded := deletions*5 > len(local)
 	if guarded && !p.Force {
 		return fmt.Errorf("snapshot deletion guard: %d of %d local peers would be removed", deletions, len(local))
 	}

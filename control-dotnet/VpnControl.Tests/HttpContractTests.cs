@@ -14,6 +14,7 @@ namespace VpnControl.Tests;
 public class HttpContractTests : IClassFixture<WebApplicationFactory<Program>>
 {
     private const string TestToken = "contract-test-token";
+    private const string AdminToken = "contract-admin-token";
     private readonly HttpClient _client;
 
     public HttpContractTests(WebApplicationFactory<Program> factory)
@@ -27,7 +28,8 @@ public class HttpContractTests : IClassFixture<WebApplicationFactory<Program>>
                 configuration.AddInMemoryCollection(
                     new Dictionary<string, string?>
                     {
-                        ["VpnControl:HeartbeatToken"] = TestToken
+                        ["VpnControl:HeartbeatToken"] = TestToken,
+                        ["VpnControl:AdminToken"] = AdminToken
                     })))
             .CreateClient();
     }
@@ -157,7 +159,9 @@ public class HttpContractTests : IClassFixture<WebApplicationFactory<Program>>
         await PostHeartbeat(
             new { nodeId = "listed-node", engineHealthy = false, metrics = new { rx_bytes = 42 } });
 
-        var response = await _client.GetAsync("/v1/nodes");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/v1/nodes");
+        request.Headers.Add("X-Admin-Token", AdminToken);
+        var response = await _client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -167,6 +171,22 @@ public class HttpContractTests : IClassFixture<WebApplicationFactory<Program>>
             n => n.GetProperty("nodeId").GetString() == "listed-node");
         Assert.False(node.GetProperty("engineHealthy").GetBoolean());
         Assert.Equal(42, node.GetProperty("metrics").GetProperty("rx_bytes").GetInt64());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(TestToken)]
+    [InlineData("contract-admin-wrong")]
+    public async Task GetNodesRequiresTheAdminToken(string? token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/v1/nodes");
+        if (token is not null)
+        {
+            request.Headers.Add("X-Admin-Token", token);
+        }
+        using var response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]

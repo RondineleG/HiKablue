@@ -25,6 +25,8 @@ public sealed class ControlDbContext(DbContextOptions<ControlDbContext> options)
             e.Property(n => n.RegisteredAt).HasColumnName("registered_at");
             e.Property(n => n.LastSeenAt).HasColumnName("last_seen_at");
             e.Property(n => n.EngineHealthy).HasColumnName("engine_healthy");
+            e.Property(n => n.WireGuardPublicKey).HasColumnName("wireguard_public_key");
+            e.Property(n => n.WireGuardEndpoint).HasColumnName("wireguard_endpoint");
             e.Property(n => n.DesiredRevision).HasColumnName("desired_revision");
         });
 
@@ -38,6 +40,7 @@ public sealed class ControlDbContext(DbContextOptions<ControlDbContext> options)
             e.Property(s => s.OwnerSubject).HasColumnName("owner_subject");
             e.Property(s => s.SessionTokenHash).HasColumnName("session_token_hash").HasMaxLength(64);
             e.Property(s => s.PeerPublicKey).HasColumnName("peer_public_key");
+            e.Property(s => s.Transport).HasColumnName("transport").HasDefaultValue("lab");
             e.Property(s => s.Status).HasColumnName("status").HasConversion<string>();
             e.Property(s => s.VirtualIp).HasColumnName("virtual_ip");
             e.Property(s => s.NodeId).HasColumnName("node_id");

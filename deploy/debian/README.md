@@ -269,6 +269,19 @@ packaged service lifecycle. Prepare two versioned releases with compatible
 database schemas, an isolated test network and database, and the test
 credentials described above. Use only synthetic traffic.
 
+The automated check provisions test-only credentials and a temporary
+database and client network inside a fresh VM. Run it with PostgreSQL,
+the .NET runtime, `/dev/net/tun`, and the common lab tools available.
+
+```bash
+sudo bash tests/deploy/systemd-upgrade.test.sh /path/to/release-v1 /path/to/release-v2
+```
+
+In an isolated Debian 13 QEMU VM, install `f438f0095a4d`, upgrade to
+`5a3a7a7e5447`, and rollback to `f438f0095a4d` all passed. Each phase
+verified database readiness, mTLS registration, socket ownership, HTTP
+through the tunnel, confirmed revocation, and transient route cleanup.
+
 1. Install the first release, stage its credentials, and start the services
    as described above. Record the release version, confirm each required
    unit is active, and verify database readiness, agent registration, and
@@ -340,8 +353,9 @@ their authorized client flow; stale keys cannot authenticate packets.
 
 ## Explicit limits
 
-- NAT, MSS clamping, DNS, full tunneling, and production routing remain
-  deferred to the full-tunnel/WireGuard phases.
+- NAT, MSS clamping, DNS, full tunneling, and production routing require
+  their own acceptance checks. The IPv4 split-tunnel exercise uses the
+  dedicated WireGuard configuration in [Chapter 6](../../book/en/ch06-wireguard-split-tunnel.md).
 - The custom UDP engine remains lab-only; do not use these units for real
   traffic.
 - The installer does not manage PostgreSQL, issue certificates, or generate

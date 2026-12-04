@@ -222,7 +222,6 @@ public sealed class OutboxDispatcherWorker(
                 case "SyncState":
                     command.SyncState = new SyncState
                     {
-                        Force = payload.TryGetProperty("force", out var f) && f.GetBoolean(),
                         Snapshot = new PeerSnapshot
                         {
                             Revision = (ulong)payload.GetProperty("revision").GetInt64(),
@@ -234,6 +233,8 @@ public sealed class OutboxDispatcherWorker(
                                 Convert.FromBase64String(payload.GetProperty("peer_list").GetString()!))
                         }
                     };
+                    command.SyncState.Force = SnapshotAuthorization.Matches(
+                        payload, command, command.SyncState.Snapshot);
                     return command;
                 default:
                     return null;

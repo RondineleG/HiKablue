@@ -6,7 +6,7 @@ auditing backed by PostgreSQL. Today it delivers:
 - `POST /internal/heartbeats` — records a heartbeat for the loopback telemetry
   demo (`{nodeId, engineHealthy, metrics?}`). The orchestrating agent uses
   the gRPC `NodeChannel` for its own heartbeats and command acknowledgements.
-- `GET /v1/nodes` — lists nodes with `lastSeen` and `engineHealthy` tracked
+- `GET /v1/nodes` — requires `X-Admin-Token` and lists nodes with `lastSeen` and `engineHealthy` tracked
   separately: a quiet node is stale, a beating node with a dead engine is
   degraded — different failures, different fields.
 - `POST /v1/sessions` — allocates a session: picks an eligible (healthy,
@@ -107,5 +107,5 @@ Proteções ativas no Marco 1 (laboratório isolado):
   administrativa.
 
 O token HTTP é compartilhado pelo laboratório de telemetria. No `NodeChannel`,
-a identidade de cada nó vem do certificado mTLS. `GET /v1/nodes` está
-disponível em loopback, conforme o `LoopbackGuard`.
+a identidade de cada nó vem do certificado mTLS. `GET /v1/nodes` exige
+`X-Admin-Token` e permanece em loopback, conforme o `LoopbackGuard`.

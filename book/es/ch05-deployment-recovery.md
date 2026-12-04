@@ -570,7 +570,7 @@ detener el motor. El ejercicio aislado es
 |---|---|---|
 | instalación Debian repetible | `deploy/debian/build-release.sh`, `install.sh` | `tests/deploy/install-rollback.test.sh` |
 | upgrade y rollback de binarios y unidades | `deploy/debian/rollback.sh` | misma prueba offline |
-| propiedad de servicios | `deploy/debian/systemd/`, `service-scripts/` | arranque y comprobación de sockets históricos en Debian 12; actualización y reversión actuales bajo systemd pendientes |
+| propiedad de servicios | `deploy/debian/systemd/`, `service-scripts/` | instalación, actualización y reversión en Debian 13 sobre QEMU con los servicios systemd activos |
 | rekey de la misma sesión tras reinicio del backend | `control-dotnet/VpnControl/Services/NodeChannelService.cs`, `control-dotnet/VpnControl/Services/SessionProvisioning.cs`, `engine-rust/src/bin/vpn-cli.rs` | `BackendRestartRekeysSessionsAfterConfirmedEmptyStateAndKeepsTheirLeases` (prueba de integración en Debian superada con Docker) |
 | revocación durante un reset pendiente | `NodeChannelService.cs`, `SessionService.cs` | `RevocationDuringBackendResetIsFinalizedByEmptyStateAck` (prueba en Debian superada con Docker) |
 | expiración durante un reset pendiente | `LeaseReaperWorker.cs`, `NodeChannelService.cs` | `ReaperDefersExpiredRevokeUntilPendingResetAck` (prueba en Debian superada con Docker) |
@@ -691,9 +691,9 @@ credenciales al repositorio.
 
 - El [PR #27](https://github.com/RondineleG/HiKablue/pull/27) verificó la
   recuperación de la misma sesión tras reiniciar el motor y restaurar la
-  base de datos en el laboratorio Debian 13 aislado. La próxima comprobación
-  de despliegue es actualizar y revertir los paquetes actuales con los
-  servicios gestionados por systemd.
+  base de datos en el laboratorio Debian 13 aislado. La actualización y
+  reversión de los paquetes con systemd también pasaron en una VM Debian 13
+  separada sobre QEMU.
   [Procedimiento en una VM](../../deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd)
 - `vpn-cli` y UDP crudo siguen siendo herramientas de laboratorio; no se
   admite autenticación de cliente ni tráfico de producción.

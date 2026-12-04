@@ -18,6 +18,9 @@ use tokio::{
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+#[path = "vpn_cli/wireguard.rs"]
+mod wireguard;
+
 #[derive(Parser)]
 #[command(
     name = "vpn-cli",
@@ -35,7 +38,9 @@ struct Args {
     #[arg(long)]
     remote: SocketAddr,
     #[arg(long)]
-    peer: Ipv4Addr,
+    peer: Option<Ipv4Addr>,
+    #[arg(long)]
+    wireguard_route: Option<wireguard::SplitRoute>,
     #[arg(long, default_value_t = 24)]
     tun_prefix: u8,
     #[arg(long, default_value_t = 180)]
@@ -75,6 +80,8 @@ struct SessionView {
     sender_index: Option<u32>,
     peer_index: Option<u32>,
     session_token: Option<String>,
+    transport: Option<String>,
+    wire_guard: Option<wireguard::Peer>,
 }
 
 impl Drop for SessionView {
@@ -118,6 +125,11 @@ struct EngineRun {
     child: Child,
     key_dir: Option<PathBuf>,
     pid_file: PathBuf,
+}
+
+enum ClientTunnel {
+    Lab(EngineRun),
+    WireGuard(wireguard::Link),
 }
 
 struct DirectoryCleanup(Option<PathBuf>);
@@ -212,13 +224,41 @@ async fn run() -> Result<()> {
     validate_args(&args)?;
 
     let client = build_client(&args.ca_cert)?;
+    let wireguard_keys = match args.wireguard_route {
+        Some(route) => {
+            let control_host = args
+                .control_url
+                .host_str()
+                .context("missing control host")?;
+            let control_port = args
+                .control_url
+                .port_or_known_default()
+                .context("missing control port")?;
+            let control_addrs = tokio::net::lookup_host((control_host, control_port)).await?;
+            for address in control_addrs {
+                if let SocketAddr::V4(address) = address {
+                    if route.contains(*address.ip()) {
+                        bail!("WireGuard route would capture control traffic");
+                    }
+                }
+            }
+            Some(wireguard::KeyPair::generate()?)
+        }
+        None => None,
+    };
     let sessions_url = args
         .control_url
         .join("/v1/sessions")
         .context("invalid control URL")?;
     let session_idempotency_key = Uuid::new_v4().to_string();
-    let mut created =
-        create_session(&client, sessions_url, &args, &session_idempotency_key).await?;
+    let mut created = create_session(
+        &client,
+        sessions_url,
+        &args,
+        &session_idempotency_key,
+        wireguard_keys.as_ref().map(|keys| keys.public.as_str()),
+    )
+    .await?;
 
     let session_id = created.session_id.clone();
     Uuid::parse_str(&session_id).context("control plane returned an invalid session ID")?;
@@ -260,7 +300,7 @@ async fn run() -> Result<()> {
             info.session_id, info.subject, info.initial_key_epoch
         );
 
-        supervise(&client, &args, &info).await
+        supervise(&client, &args, &info, wireguard_keys.as_ref()).await
     }
     .await;
     let revocation_result = revoke_session(&client, &args, &info).await;
@@ -302,6 +342,20 @@ fn validate_args(args: &Args) -> Result<()> {
     if !(100..=30_000).contains(&args.poll_interval_ms) {
         bail!("--poll-interval-ms must be between 100 and 30000");
     }
+    if let Some(route) = args.wireguard_route {
+        wireguard::validate_interface(&args.tun_name)?;
+        let SocketAddr::V4(endpoint) = args.remote else {
+            bail!("WireGuard requires an IPv4 endpoint");
+        };
+        if route.contains(*endpoint.ip()) || endpoint.port() == 0 {
+            bail!("WireGuard route would capture the endpoint or the port is missing");
+        }
+        if args.engine.is_some() || args.metrics_sock.is_some() {
+            bail!("WireGuard does not use the lab engine or its metrics socket");
+        }
+    } else if args.peer.is_none() {
+        bail!("--peer is required for the lab transport");
+    }
     if let Some(netns) = &args.netns {
         if netns.is_empty()
             || !netns
@@ -331,11 +385,16 @@ async fn create_session(
     url: Url,
     args: &Args,
     idempotency_key: &str,
+    wireguard_public_key: Option<&str>,
 ) -> Result<SessionView> {
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "nodeId": args.node_id,
         "ttlSeconds": args.ttl_seconds
     });
+    if let Some(public_key) = wireguard_public_key {
+        payload["transport"] = "wireguard".into();
+        payload["peerPublicKey"] = public_key.into();
+    }
 
     for attempt in 0..3 {
         let response = client
@@ -385,7 +444,12 @@ fn write_session_info(path: &Path, info: &SessionInfo) -> Result<()> {
 
 // coverage: lab-only begin — supervises the privileged TUN engine and polls
 // session state in the isolated control-plane lab.
-async fn supervise(client: &Client, args: &Args, info: &SessionInfo) -> Result<()> {
+async fn supervise(
+    client: &Client,
+    args: &Args,
+    info: &SessionInfo,
+    wireguard_keys: Option<&wireguard::KeyPair>,
+) -> Result<()> {
     ensure_private_directory(&args.state_dir)?;
     let state_dir = args.state_dir.join(&info.session_id);
     create_private_directory(&state_dir)?;
@@ -396,14 +460,14 @@ async fn supervise(client: &Client, args: &Args, info: &SessionInfo) -> Result<(
         .join(&format!("/v1/sessions/{}", info.session_id))
         .context("invalid session URL")?;
     let poll_interval = Duration::from_millis(args.poll_interval_ms);
-    let mut running: Option<EngineRun> = None;
+    let mut running: Option<ClientTunnel> = None;
     let mut installed_generation: Option<(String, u64)> = None;
     let mut first_poll = true;
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
 
     let loop_result: Result<()> = loop {
-        if let Some(engine) = running.as_mut() {
+        if let Some(ClientTunnel::Lab(engine)) = running.as_mut() {
             match engine.child.try_wait() {
                 Ok(Some(status)) => {
                     break Err(anyhow!("vpn-engine exited unexpectedly with {status}"));
@@ -455,7 +519,7 @@ async fn supervise(client: &Client, args: &Args, info: &SessionInfo) -> Result<(
         let is_active = view.status == "active";
         if !is_active {
             if let Some(engine) = running.take() {
-                if let Err(error) = stop_engine(engine).await {
+                if let Err(error) = stop_tunnel(engine).await {
                     break Err(error);
                 }
             }
@@ -490,32 +554,64 @@ async fn supervise(client: &Client, args: &Args, info: &SessionInfo) -> Result<(
             EpochDecision::Unchanged => continue,
             EpochDecision::New => {
                 if let Some(engine) = running.take() {
-                    if let Err(error) = stop_engine(engine).await {
+                    if let Err(error) = stop_tunnel(engine).await {
                         break Err(error);
                     }
                 }
             }
         }
 
-        let keys = match client_keys(&mut view) {
-            Ok(keys) => keys,
+        let tunnel_result: Result<ClientTunnel> = async {
+            match (
+                args.wireguard_route,
+                wireguard_keys,
+                view.transport.as_deref(),
+            ) {
+                (Some(route), Some(pair), Some("wireguard")) => {
+                    let peer = view
+                        .wire_guard
+                        .as_ref()
+                        .context("session omitted WireGuard details")?;
+                    wireguard::validate_peer(peer, args.remote)?;
+                    let link = wireguard::Link::start(
+                        &args.tun_name,
+                        args.netns.as_deref(),
+                        route,
+                        info.virtual_ip,
+                        1400,
+                        pair,
+                        peer,
+                    )?;
+                    println!(
+                        "vpn-cli: session {} active at epoch {} (WireGuard interface {})",
+                        info.session_id, epoch, args.tun_name
+                    );
+                    Ok(ClientTunnel::WireGuard(link))
+                }
+                (None, None, None | Some("lab")) => {
+                    let keys = client_keys(&mut view)?;
+                    let engine =
+                        spawn_engine(args, &state_dir, epoch, info.virtual_ip, keys).await?;
+                    let pid = engine.child.id().unwrap_or_default();
+                    println!(
+                        "vpn-cli: session {} active at epoch {} (engine PID {})",
+                        info.session_id, epoch, pid
+                    );
+                    Ok(ClientTunnel::Lab(engine))
+                }
+                _ => bail!("control plane returned an unexpected tunnel transport"),
+            }
+        }
+        .await;
+        running = match tunnel_result {
+            Ok(tunnel) => Some(tunnel),
             Err(error) => break Err(error),
         };
-        let engine = match spawn_engine(args, &state_dir, epoch, info.virtual_ip, keys).await {
-            Ok(engine) => engine,
-            Err(error) => break Err(error),
-        };
-        let pid = engine.child.id().unwrap_or_default();
-        println!(
-            "vpn-cli: session {} active at epoch {} (engine PID {})",
-            info.session_id, epoch, pid
-        );
-        running = Some(engine);
         installed_generation = Some((backend_instance_id, epoch));
     };
 
     if let Some(engine) = running.take() {
-        if let Err(cleanup_error) = stop_engine(engine).await {
+        if let Err(cleanup_error) = stop_tunnel(engine).await {
             let manager_cleanup = remove_file_if_exists(&manager_pid_file);
             return match (loop_result, manager_cleanup) {
                 (Ok(()), Ok(())) => Err(cleanup_error),
@@ -533,6 +629,13 @@ async fn supervise(client: &Client, args: &Args, info: &SessionInfo) -> Result<(
     }
     remove_file_if_exists(&manager_pid_file)?;
     loop_result
+}
+
+async fn stop_tunnel(tunnel: ClientTunnel) -> Result<()> {
+    match tunnel {
+        ClientTunnel::Lab(engine) => stop_engine(engine).await,
+        ClientTunnel::WireGuard(mut link) => link.stop(),
+    }
 }
 
 // coverage: lab-only end
@@ -705,7 +808,7 @@ async fn spawn_engine(
             "--tun-cidr",
             &format!("{virtual_ip}/{}", args.tun_prefix),
             "--peer",
-            &args.peer.to_string(),
+            &args.peer.context("missing lab peer address")?.to_string(),
             "--tun-name",
             &args.tun_name,
             "--metrics-sock",
@@ -1035,6 +1138,8 @@ mod tests {
             sender_index: Some(11),
             peer_index: Some(22),
             session_token: Some("secret-token".to_owned()),
+            transport: None,
+            wire_guard: None,
         }
     }
 
@@ -1195,6 +1300,20 @@ mod tests {
                 send_response(stream, http_status, &body).await;
             }
 
+            let (stream, _, request) = accept_request(&listener, "POST", "/v1/sessions").await;
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&request).unwrap(),
+                serde_json::json!({
+                    "nodeId": "edge-1", "ttlSeconds": 180,
+                    "transport": "wireguard", "peerPublicKey": "public-fixture"
+                })
+            );
+            let body = serde_json::json!({"data": {
+                "sessionId": info.session_id, "status": "pending", "keyEpoch": 7,
+                "transport": "wireguard"
+            }});
+            send_response(stream, "202 Accepted", &body.to_string()).await;
+
             for status in ["revoking", "active"] {
                 let (stream, headers, _) = accept_request(&listener, "DELETE", &session_path).await;
                 assert!(headers.contains("x-session-token: test-session-token\r\n"));
@@ -1212,9 +1331,19 @@ mod tests {
 
         let client_calls = async {
             let url = args.control_url.join("/v1/sessions").unwrap();
-            let created = create_session(&client, url, &args, "same-key")
+            let created = create_session(&client, url, &args, "same-key", None)
                 .await
                 .unwrap();
+            let wireguard = create_session(
+                &client,
+                args.control_url.join("/v1/sessions").unwrap(),
+                &args,
+                "wireguard-key",
+                Some("public-fixture"),
+            )
+            .await
+            .unwrap();
+            assert_eq!(wireguard.transport.as_deref(), Some("wireguard"));
             assert_eq!(created.session_id, info.session_id);
             assert_eq!(
                 revoke_session(&client, &args, &info).await.unwrap(),
@@ -1259,9 +1388,14 @@ mod tests {
             args.engine = Some(args.state_dir.join("fake-engine"));
             args.control_url = std::env::var(TEST_CONTROL_URL).unwrap().parse().unwrap();
             args.poll_interval_ms = 10;
-            supervise(&Client::builder().no_proxy().build().unwrap(), &args, &info)
-                .await
-                .expect("supervisor stops cleanly");
+            supervise(
+                &Client::builder().no_proxy().build().unwrap(),
+                &args,
+                &info,
+                None,
+            )
+            .await
+            .expect("supervisor stops cleanly");
             return;
         }
 
@@ -1441,7 +1575,8 @@ mod tests {
             subject: "alice".to_owned(),
             ca_cert: PathBuf::from("ca.crt"),
             remote: "192.168.50.1:51820".parse().expect("valid endpoint"),
-            peer: Ipv4Addr::new(10, 80, 1, 1),
+            peer: Some(Ipv4Addr::new(10, 80, 1, 1)),
+            wireguard_route: None,
             tun_prefix: 24,
             ttl_seconds: 180,
             tun_name: "tun0".to_owned(),
@@ -1452,5 +1587,21 @@ mod tests {
             metrics_sock: None,
             poll_interval_ms: 250,
         }
+    }
+
+    #[test]
+    fn wireguard_cli_keeps_the_endpoint_on_the_underlay() {
+        let mut args = test_args();
+        args.peer = None;
+        assert!(validate_args(&args).is_err());
+        args.wireguard_route = Some("10.80.1.100/32".parse().unwrap());
+        validate_args(&args).unwrap();
+        args.engine = Some("lab-engine".into());
+        assert!(validate_args(&args).is_err());
+        args.engine = None;
+        args.remote = "[::1]:51820".parse().unwrap();
+        assert!(validate_args(&args).is_err());
+        args.remote = "10.80.1.100:51820".parse().unwrap();
+        assert!(validate_args(&args).is_err());
     }
 }

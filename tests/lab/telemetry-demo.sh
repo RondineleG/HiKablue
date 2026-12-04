@@ -27,6 +27,7 @@ TUN=hktelem0
 CTRL_URL=http://127.0.0.1:5080
 CTRL_PORT=5080
 HB_TOKEN=${HB_TOKEN:-hikablue-lab-heartbeat-token}
+ADMIN_TOKEN=$(openssl rand -hex 16)
 ENGINE_PORT=51821
 ENGINE=engine-rust/target/release/vpn-engine
 
@@ -104,11 +105,11 @@ start_engine() {
 }
 
 echo "== control plane up (unprivileged, loopback only)"
-ASPNETCORE_URLS=$CTRL_URL VpnControl__HeartbeatToken="$HB_TOKEN" \
+ASPNETCORE_URLS=$CTRL_URL VpnControl__HeartbeatToken="$HB_TOKEN" VpnControl__AdminToken="$ADMIN_TOKEN" \
     dotnet run --project control-dotnet/VpnControl \
     --no-build >"$CTRL_LOG" 2>&1 &
 CTRL_PID=$!
-wait_ready 15 curl -sf "$CTRL_URL/v1/nodes" \
+wait_ready 15 curl -sf "$CTRL_URL/health/live" \
     || { echo "control plane never came up" >&2; exit 1; }
 
 echo "== engine up (sudo: TUN only)"
@@ -130,7 +131,7 @@ curl -sf -X POST "$CTRL_URL/internal/heartbeats" -H 'Content-Type: application/j
     -H "X-Heartbeat-Token: $HB_TOKEN" \
     -d "{\"nodeId\":\"lab-node\",\"engineHealthy\":true,\"metrics\":{\"rx_bytes\":$RX}}" \
     >/dev/null
-curl -sf "$CTRL_URL/v1/nodes" | grep -q '"rx_bytes":5' \
+curl -sf "$CTRL_URL/v1/nodes" -H "X-Admin-Token: $ADMIN_TOKEN" | grep -q '"rx_bytes":5' \
     || { echo "control plane did not surface the metrics" >&2; exit 1; }
 echo "  OBSERVED: GET /v1/nodes lists lab-node with rx_bytes=5"
 
@@ -143,7 +144,7 @@ fi
 curl -sf -X POST "$CTRL_URL/internal/heartbeats" -H 'Content-Type: application/json' \
     -H "X-Heartbeat-Token: $HB_TOKEN" \
     -d '{"nodeId":"lab-node","engineHealthy":false}' >/dev/null
-curl -sf "$CTRL_URL/v1/nodes" | grep -q '"engineHealthy":false' \
+curl -sf "$CTRL_URL/v1/nodes" -H "X-Admin-Token: $ADMIN_TOKEN" | grep -q '"engineHealthy":false' \
     || { echo "control plane did not reflect engine outage" >&2; exit 1; }
 echo "  OBSERVED: fetch fails, node reports engineHealthy=false"
 
@@ -159,7 +160,7 @@ echo "  OBSERVED: GetMetrics answers again"
 curl -sf -X POST "$CTRL_URL/internal/heartbeats" -H 'Content-Type: application/json' \
     -H "X-Heartbeat-Token: $HB_TOKEN" \
     -d '{"nodeId":"lab-node","engineHealthy":true}' >/dev/null
-curl -sf "$CTRL_URL/v1/nodes" | grep -q '"engineHealthy":true' \
+curl -sf "$CTRL_URL/v1/nodes" -H "X-Admin-Token: $ADMIN_TOKEN" | grep -q '"engineHealthy":true' \
     || { echo "control plane did not reflect recovery" >&2; exit 1; }
 echo "  OBSERVED: node reports engineHealthy=true again"
 
