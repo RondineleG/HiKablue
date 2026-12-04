@@ -240,6 +240,8 @@ lab_as_root ip netns exec "$NS_SVC" sh -c "echo \$\$ >'$RUN_DIR/http.pid'; exec 
 wait_for 5 test -s "$RUN_DIR/http.pid" || fail "HTTP service did not write its pid"
 HTTP_PID=$(lab_as_root cat "$RUN_DIR/http.pid")
 lab_register_root_pid "$HTTP_PID" "$RUN_DIR"
+wait_for 20 lab_as_root ip netns exec "$NS_SVC" curl --noproxy '*' --connect-timeout 1 --max-time 2 \
+    -fsS http://10.80.1.100:8080/ || { tail -30 "$RUN_DIR/http.log" >&2; fail "HTTP service did not become ready"; }
 
 start_control() {
     local log_file=$1

@@ -3,9 +3,9 @@
 `vpn-control` (C#/.NET) owns authentication, IPAM, session lifecycle and
 auditing backed by PostgreSQL. Today it delivers:
 
-- `POST /internal/heartbeats` — records a node-agent heartbeat
-  (`{nodeId, engineHealthy, metrics?}`). Temporary HTTP transport: replaced
-  by the gRPC `NodeChannel` stream in the control-plane milestone.
+- `POST /internal/heartbeats` — records a heartbeat for the loopback telemetry
+  demo (`{nodeId, engineHealthy, metrics?}`). The orchestrating agent uses
+  the gRPC `NodeChannel` for its own heartbeats and command acknowledgements.
 - `GET /v1/nodes` — lists nodes with `lastSeen` and `engineHealthy` tracked
   separately: a quiet node is stale, a beating node with a dead engine is
   degraded — different failures, different fields.
@@ -17,7 +17,9 @@ auditing backed by PostgreSQL. Today it delivers:
   payload answers 409. The create/replay response carries a one-time
   `sessionToken` bootstrap capability.
 - `GET /v1/sessions/{id}` — session view for the owner presenting that
-  token as `X-Session-Token`, or for an admin.
+  token as `X-Session-Token`, or for an admin. For an active session, the
+  response carries the registered backend identity. The API returns `503`
+  while the current control-plane process awaits that backend's registration.
 - `DELETE /v1/sessions/{id}` — with the same owner token or admin token,
   moves the session to `revoking` and writes
   the `RevokePeer` outbox command; the IP lease is released only after the
@@ -50,11 +52,10 @@ network: the service checks its URLs at startup and **refuses to start on a
 non-loopback bind** (wildcard, LAN, `0.0.0.0`), whatever the configuration
 source (`urls`, `ASPNETCORE_URLS`, appsettings).
 
-**Current protection:** a shared secret — adequate for the isolated lab
-only; any local process holding it can report as any `nodeId` (no per-node
-identity). **Future protection:** individual node identity via the mTLS
-gRPC `NodeChannel` in the control-plane milestone. See "Limitações
-conhecidas" below for payload limits and node expiry.
+The shared HTTP heartbeat token is scoped to the isolated telemetry demo.
+The gRPC `NodeChannel` authenticates each node through a client certificate
+with a SPIFFE identity. See "Limitações conhecidas" for payload limits and
+node expiry.
 
 Run: `dotnet run --project VpnControl` (binds `http://127.0.0.1:5080` by
 default; `urls` config or `ASPNETCORE_URLS` may override but must stay
@@ -105,10 +106,6 @@ Proteções ativas no Marco 1 (laboratório isolado):
   `X-Admin-Token` (`VpnControl:AdminToken`) permite leitura/revogação
   administrativa.
 
-Limitação que permanece, deferida ao marco de control plane:
-
-- O token é um segredo **compartilhado**, não identidade por nó — qualquer
-  processo local com o segredo pode bater por qualquer `nodeId`. A
-  identidade real chega com o `NodeChannel` gRPC (mTLS). `GET /v1/nodes`
-  segue aberto no loopback, e o serviço continua recusando binds fora do
-  loopback via `LoopbackGuard`.
+O token HTTP é compartilhado pelo laboratório de telemetria. No `NodeChannel`,
+a identidade de cada nó vem do certificado mTLS. `GET /v1/nodes` está
+disponível em loopback, conforme o `LoopbackGuard`.

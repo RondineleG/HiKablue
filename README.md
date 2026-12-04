@@ -33,9 +33,9 @@ Tunneled traffic flows client → engine (UDP in the lab) — the agent stays on
 
 | Component | Role | Status |
 |---|---|---|
-| `engine-rust/` | IPv4 TUN ↔ UDP, hardened `GetMetrics` Unix socket, multi-peer ChaCha20-Poly1305 sessions with per-direction keys, endpoint pinning and control socket lifecycle | M4 validated locally |
-| `agent-go/` | Metrics-fetcher binary, `vpn-agent -serve` orchestration loop and `pkg/orchestrator` (mTLS channel, register/heartbeat/ACK, fencing) | M4 validated locally |
-| `control-dotnet/` | PostgreSQL/EF Core, IPAM, session API, SPIFFE mTLS `NodeChannel`, outbox and lease reaper; loopback-only lab REST/legacy heartbeat remains | M4 session validation delivered locally |
+| `engine-rust/` | IPv4 TUN ↔ UDP, `GetMetrics`, multi-peer ChaCha20-Poly1305, peer lifecycle and client supervision | Lab dataplane and same-session recovery validated |
+| `agent-go/` | Metrics fetcher, `vpn-agent -serve`, mTLS node channel, snapshot reconciliation and local lease expiry | Lab provisioning, revocation and recovery validated |
+| `control-dotnet/` | PostgreSQL/EF Core, IPAM, session API, SPIFFE mTLS, outbox and lease reaper. The loopback-only telemetry demo still uses HTTP heartbeats. | Lab session lifecycle and database recovery validated |
 | `proto/` | gRPC `NodeChannel` definitions and generated Go/C# bindings | Delivered in M3 |
 
 The custom UDP transport exists **only for isolated lab exercises** with test traffic. The roadmap specifies a WireGuard backend before real traffic is carried.
@@ -49,12 +49,14 @@ Keep this table current: every milestone change set updates the status and links
 | 0 | Foundation — monorepo + toolchains | **Delivered** — Rust, Go, and C# all run real components; versions pinned (`rust-toolchain.toml`, `global.json`, `go.mod` + `.go-version`) |
 | 1 | **Telemetry** — metrics socket, Go fetcher, C# heartbeat registry | **Delivered** — [PR #6](https://github.com/RondineleG/HiKablue/pull/6); hardened in [PR #8](https://github.com/RondineleG/HiKablue/pull/8) (registry snapshots, heartbeat token auth, payload limits, node expiry, coverage-gate self-tests) |
 | 2 | Raw TUN ↔ UDP tunnel | **Delivered** in [PR #4](https://github.com/RondineleG/HiKablue/pull/4) — ping verified both ways on Debian 12/13 (delivered out of order, ahead of milestone 1) |
-| 3 | Control plane — PostgreSQL, IPAM, session states, outbox; gRPC `NodeChannel` over mTLS | **Components delivered** — contracts + lab CA + IPAM design in [PR #11](https://github.com/RondineleG/HiKablue/pull/11); EF Core persistence, IPAM and `/v1/sessions` in [PR #12](https://github.com/RondineleG/HiKablue/pull/12); `NodeChannel` with SPIFFE mTLS, outbox dispatcher, lease reaper and the Go `pkg/orchestrator` client in [PR #13](https://github.com/RondineleG/HiKablue/pull/13). Binary wiring, HTTP heartbeat retirement and cross-process gRPC acceptance remain deferred to M4 |
-| 4 | End-to-end session — encrypted Rust backend, CLI, peer operations, local expiration, reconciliation | **Validation delivered locally** — Phase 2 data-plane crypto in [PR #14](https://github.com/RondineleG/HiKablue/pull/14); this change set wires `vpn-agent` to mTLS gRPC and the Rust control socket, provisions two concurrent clients, preserves `revoking` leases across channel loss, and passes both [session laboratory](tests/lab/session-e2e.md) scenarios |
-| 5 | Deployment and recovery — Debian install automation, restarts, stream loss, route rollback | **Implemented locally** — versioned Debian release/install/rollback automation under [deploy/debian](deploy/debian/README.md); engine restart invalidates pre-restart sessions after confirmed reconciliation; transient client TUN/routes roll back; see [chapter 5](book/en/ch05-deployment-recovery.md) |
+| 3 | Control plane — PostgreSQL, IPAM, session states, outbox and mTLS `NodeChannel` | **Components delivered** in [PR #11](https://github.com/RondineleG/HiKablue/pull/11), [PR #12](https://github.com/RondineleG/HiKablue/pull/12) and [PR #13](https://github.com/RondineleG/HiKablue/pull/13). M4 integrated them with the running Go agent and Rust engine. |
+| 4 | End-to-end session — encrypted Rust backend, peer lifecycle, local expiration and reconciliation | **Validated in the lab** — [PR #14](https://github.com/RondineleG/HiKablue/pull/14) added the protected dataplane. The [session lab](tests/lab/session-e2e.md) verifies two-client HTTP, loss of gRPC, expiry and lease release after confirmation. |
+| 5 | Debian deployment, restart recovery, backups and route rollback | **Validated in the lab** — [PR #26](https://github.com/RondineleG/HiKablue/pull/26) completes recovery of the same session after backend restart and database restore. The [Debian runbook](deploy/debian/README.md) covers versioned releases, encrypted systemd credentials and rollback. |
 | 6 | WireGuard — agent backend + client configuration, split tunneling | Pending |
 
-Deferred inside milestone 2: IPv4 forwarding, NAT, MSS clamping, split/full-tunnel routing, and the HTTP-through-the-exit-node acceptance — they belong to the full-tunnel phase.
+The M2 point-to-point test verifies virtual-IP ping. The M4/M5 lab adds IPv4
+forwarding and an isolated HTTP service through the exit node. General NAT,
+MSS clamping, DNS, IPv6 and full-tunnel routing are future work.
 
 ## Validate locally
 
@@ -66,6 +68,13 @@ bash tests/checks.sh --lab    # full gate: TUN/UDP ping + telemetry E2E + resour
 ```
 
 The lab steps use `sudo` only where TUN creation and namespaces require it, run in `mktemp`-isolated directories, refuse to touch resources they did not create, and clean up after themselves.
+
+Docker supplies PostgreSQL to the .NET test suite through Testcontainers.
+The privileged lab scripts run on Linux with `/dev/net/tun`, `iproute2` and
+the tools listed in the [lab prerequisites](tests/lab/session-e2e.md#prerequisites).
+They can also run inside a dedicated test container with isolated network
+namespaces and synthetic traffic. The Debian release installs native
+systemd services.
 
 Run the gate on a `fix/<slug>` or `feat/<slug>` branch. On `main`, the
 branch validator deliberately fails; it does not indicate a compilation or

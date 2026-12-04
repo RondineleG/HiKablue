@@ -204,7 +204,9 @@ func TestSyncStateValidatesFramingAndKeepsDesiredPeers(t *testing.T) {
 	raw, snap := snapshotBytes(t, peer)
 	path, ops := controlServer(t, ControlSessions{
 		BackendInstanceID: "backend",
-		Peers:             []ControlPeer{{LabSessionID: 7, VirtualIP: peer.VirtualIp}},
+		Peers: []ControlPeer{{
+			LabSessionID: 7, VirtualIP: peer.VirtualIp, Epochs: []ControlEpoch{{KeyEpoch: 1, Role: "active"}},
+		}},
 	})
 	h := NewEngineHandler(path, "missing")
 	if err := h.SyncState(context.Background(), &edgev1.SyncState{Snapshot: snap}); err != nil {
@@ -223,6 +225,43 @@ func TestSyncStateValidatesFramingAndKeepsDesiredPeers(t *testing.T) {
 	bad.PeerList = raw
 	if err := h.SyncState(context.Background(), &edgev1.SyncState{Snapshot: bad}); err == nil {
 		t.Fatal("bad serialized length accepted")
+	}
+}
+
+func TestSyncChecksPeersBeforeWrites(t *testing.T) {
+	valid := testPeer(7, 1)
+	second := testPeer(8, 2)
+	second.SessionId = "00000000-0000-0000-0000-000000000002"
+	second.VirtualIp = "10.80.1.3"
+	_, snapshot := snapshotBytes(t, valid, second)
+	for _, tc := range []struct {
+		name      string
+		virtualIP string
+		epochs    []ControlEpoch
+		want      string
+	}{
+		{"virtual IP mismatch", "10.80.1.4", []ControlEpoch{{KeyEpoch: 2, Role: "active"}}, "virtual IP"},
+		{"different epoch", second.VirtualIp, []ControlEpoch{{KeyEpoch: 3, Role: "active"}}, "key epoch"},
+		{"staged epoch only", second.VirtualIp, []ControlEpoch{{KeyEpoch: 2, Role: "staged"}}, "key epoch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, ops := controlServer(t, ControlSessions{Peers: []ControlPeer{
+				{LabSessionID: 7, VirtualIP: valid.VirtualIp, Epochs: []ControlEpoch{{KeyEpoch: 1, Role: "active"}}},
+				{LabSessionID: 8, VirtualIP: tc.virtualIP, Epochs: tc.epochs},
+			}})
+			h := NewEngineHandler(path, "unused")
+			h.ExpiryStatePath = filepath.Join(t.TempDir(), "expiry.json")
+			err := h.SyncState(context.Background(), &edgev1.SyncState{Snapshot: snapshot})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %q, got %v", tc.want, err)
+			}
+			if _, err := os.Stat(h.ExpiryStatePath); !os.IsNotExist(err) {
+				t.Fatalf("invalid snapshot changed expiry state: %v", err)
+			}
+			if got := ops(); len(got) != 1 || got[0].Op != "GetSessions" {
+				t.Fatalf("invalid snapshot changed engine state: %+v", got)
+			}
+		})
 	}
 }
 
@@ -691,7 +730,9 @@ func TestSyncStateReportsEngineAndPersistenceFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			drop := tc.drop
 			path, _ := controlServerWithHook(t, ControlSessions{
-				Peers: []ControlPeer{{LabSessionID: 7}},
+				Peers: []ControlPeer{{
+					LabSessionID: 7, VirtualIP: "10.80.1.2", Epochs: []ControlEpoch{{KeyEpoch: 1, Role: "active"}},
+				}},
 			}, func(op string) bool { return op != drop })
 			h := NewEngineHandler(path, "unused")
 			h.ExpiryStatePath = filepath.Join(t.TempDir(), "missing", "expiry.json")

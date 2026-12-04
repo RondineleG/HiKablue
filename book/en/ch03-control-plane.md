@@ -284,6 +284,8 @@ var free = candidates.FirstOrDefault(a => !taken.Contains(a.ToString()));
 | `control-dotnet/VpnControl/Endpoints/HealthEndpoint.cs` | `/health/live` static, `/health/ready` = real `SELECT 1` round-trip |
 | `control-dotnet/VpnControl.Tests/SessionServiceTests.cs` | Testcontainers Postgres: last-/30 race, concurrent idempotency, CIDR masking, lease lifecycle |
 
+Before acknowledging `SyncState`, the agent checks the IP and active key epoch of each desired peer against `GetSessions`. It validates the whole snapshot before updating expiry deadlines or removing extra peers. `TestSyncChecksPeersBeforeWrites` verifies that an invalid reference leaves the expiry file and engine unchanged.
+
 ## Glossary
 
 - **`AckErrorCode`** — the typed reason an agent puts on a `CommandAck`

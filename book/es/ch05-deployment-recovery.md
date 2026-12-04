@@ -63,9 +63,7 @@ legibles por los servicios; los archivos de entorno siguen root en modo
 
 Una actualización usa el mismo comando con otra versión. El destino anterior
 queda en `/opt/hikablue/previous`. `deploy/debian/rollback.sh` devuelve
-`current` a ese destino. La reversión de binarios está separada de la base
-de datos: PostgreSQL no está versionado por estos scripts, así una migración
-irreversible exige backup o una migración inversa probada.
+`current` a ese destino y restaura sus unidades systemd. Comprueba el entorno y las credenciales antes de reiniciar. Para los cambios de esquema, sigue el procedimiento de backup y restauración de PostgreSQL.
 
 La prueba offline es [`tests/deploy/install-rollback.test.sh`](../../tests/deploy/install-rollback.test.sh).
 Usa una raíz temporal, demuestra idempotencia, conserva configuración del
@@ -570,7 +568,7 @@ detener el motor. El ejercicio aislado es
 | Requisito | Código / documento | Verificación |
 |---|---|---|
 | instalación Debian repetible | `deploy/debian/build-release.sh`, `install.sh` | `tests/deploy/install-rollback.test.sh` |
-| upgrade y rollback binario | `deploy/debian/rollback.sh` | misma prueba offline |
+| upgrade y rollback de binarios y unidades | `deploy/debian/rollback.sh` | misma prueba offline |
 | propiedad de servicios | `deploy/debian/systemd/`, `service-scripts/` | sintaxis shell/revisión estática + verificación real de sockets bajo systemd |
 | rekey de la misma sesión tras reinicio del backend | `control-dotnet/VpnControl/Services/NodeChannelService.cs`, `control-dotnet/VpnControl/Services/SessionProvisioning.cs`, `engine-rust/src/bin/vpn-cli.rs` | `BackendRestartRekeysSessionsAfterConfirmedEmptyStateAndKeepsTheirLeases` (prueba de integración en Debian superada con Docker) |
 | revocación durante un reset pendiente | `NodeChannelService.cs`, `SessionService.cs` | `RevocationDuringBackendResetIsFinalizedByEmptyStateAck` (prueba en Debian superada con Docker) |
@@ -602,8 +600,8 @@ detener el motor. El ejercicio aislado es
   cambios duplicados.
 - **`PartOf`** — dependencia systemd que acopla stop/restart de una unit a
   otra.
-- **release symlink** — indirección `current`/`previous` que vuelve atómico
-  el upgrade y rollback de archivos.
+- **release symlink** — `current` selecciona la release activa y
+  `previous` señala la release y las unidades disponibles para la reversión.
 - **`SIGKILL`** — señal Unix imposible de capturar; prueba si la limpieza
   depende de un apagado cuidadoso o de propiedad del kernel.
 - **`--tun-name`** — flag del motor que selecciona el nombre de la interfaz TUN.
@@ -713,3 +711,4 @@ credenciales al repositorio.
 - `r6` — correcciones de revisión: ignora épocas de clave obsoletas sin provocar revocación; pospone la revocación por expiración hasta el ACK de un reset pendiente; completa el CASE de la verificación PostgreSQL y separa la lectura del archivo de los intentos de restauración; marca los helpers de despliegue como ejecutables; conserva la configuración libpq a través de `sudo`; limpia como root el estado del laboratorio que le pertenece; incluye `vpn-cli` en cobertura y prueba varios spans lab-only. Los bloqueos de plataforma siguen registrados arriba.
 - `r7` — La comprobación previa de restauración de PostgreSQL funciona con un propietario sin privilegios de superusuario. La prueba Linux del supervisor cubre una consulta obsoleta, el reemplazo del motor y la limpieza con SIGTERM. El script de credenciales construye el enlace temporal a partir de la ruta ya inicializada.
 - `r8` — El estado de sesión asocia la época con un backend autenticado. El laboratorio de restauración comprueba la recuperación en una época menor con el cliente en ejecución.
+- `r9` — La prueba offline compara las unidades instaladas con la release seleccionada. El laboratorio espera la disponibilidad de HTTP antes de verificar el reenvío.

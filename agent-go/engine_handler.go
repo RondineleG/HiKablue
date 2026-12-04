@@ -325,10 +325,10 @@ func (h *EngineHandler) SyncState(ctx context.Context, p *edgev1.SyncState) erro
 	if err != nil {
 		return err
 	}
-	local := make(map[uint32]bool, len(current.Peers))
+	local := make(map[uint32]ControlPeer, len(current.Peers))
 	for _, peer := range current.Peers {
 		if peer.LabSessionID != 0 {
-			local[peer.LabSessionID] = true
+			local[peer.LabSessionID] = peer
 		}
 	}
 	deletions := 0
@@ -341,10 +341,12 @@ func (h *EngineHandler) SyncState(ctx context.Context, p *edgev1.SyncState) erro
 	if guarded && !p.Force {
 		return fmt.Errorf("snapshot deletion guard: %d of %d local peers would be removed", deletions, len(local))
 	}
+	now := time.Now()
 	for _, peer := range list.Peers {
 		lab := peer.LabSessionId
-		if !local[lab] {
-			if time.Now().Before(peer.ExpiresAt.AsTime()) {
+		installed, exists := local[lab]
+		if !exists {
+			if now.Before(peer.ExpiresAt.AsTime()) {
 				return fmt.Errorf("snapshot peer %d is missing locally; key material cannot be reconstructed", lab)
 			}
 			// The agent's offline expiry loop may already have removed this
@@ -353,8 +355,26 @@ func (h *EngineHandler) SyncState(ctx context.Context, p *edgev1.SyncState) erro
 			// revisioned RevokePeer command instead of rejecting every sync.
 			continue
 		}
+		if !net.ParseIP(peer.VirtualIp).Equal(net.ParseIP(installed.VirtualIP)) {
+			return fmt.Errorf("snapshot peer %d virtual IP does not match the engine", lab)
+		}
+		active := false
+		for _, epoch := range installed.Epochs {
+			if epoch.Role == "active" && epoch.KeyEpoch == peer.KeyEpoch {
+				active = true
+				break
+			}
+		}
+		if !active {
+			return fmt.Errorf("snapshot peer %d key epoch %d is not active in the engine", lab, peer.KeyEpoch)
+		}
+	}
+	for _, peer := range list.Peers {
+		lab := peer.LabSessionId
+		if _, exists := local[lab]; !exists {
+			continue
+		}
 		// Rehydrate the local expiration deadline after an agent restart.
-		// The engine owns enforcement; this map only drives the agent's timer.
 		if err := h.rememberExpiry(lab, peer.ExpiresAt.AsTime()); err != nil {
 			return fmt.Errorf("persist snapshot peer %d expiration: %w", lab, err)
 		}

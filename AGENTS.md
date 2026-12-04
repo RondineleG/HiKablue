@@ -36,7 +36,7 @@ Name branches `feat/<slug>` for additive work and `fix/<slug>` for bug fixes. Us
   StagePeer/Activate/Retire/RevokePeer/GetSessions control socket. The Go
   `vpn-agent -serve` loop owns the mTLS `NodeChannel`, applies commands to
   that socket, enforces expiration locally and reconciles `SyncState`. The
-  C# control plane issues epoch-1 directional key material, keeps leases
+  C# control plane issues directional key material with a per-node epoch, keeps leases
   reserved through `revoking`, and releases them only on fenced removal
   ACKs. `tests/checks.sh --lab` includes the isolated two-client HTTP
   laboratory in normal-revocation, gRPC-interruption, local-expiry, and

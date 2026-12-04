@@ -55,6 +55,9 @@ preserving client A's session ID, owner token, virtual IP and lease.
 The service namespace runs `python3 -m http.server` bound to
 `10.80.1.100:8080` behind the exit node. The control plane leases only
 `10.80.1.128/25`, so this test address can never collide with a client VIP.
+The lab checks HTTP from inside the service namespace before it starts the
+control plane. The two clients then independently verify access through
+the tunnel.
 Client-to-client hairpinning is
 intentionally denied in the milestone-4 policy; forwarded service answers
 may keep the service source address.

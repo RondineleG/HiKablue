@@ -272,24 +272,26 @@ fn derive_key(key: &[u8; 32], index: u32) -> Zeroizing<[u8; 32]> {
 ### `activate` — `engine-rust/src/sessions.rs`
 
 ```rust
-    pub fn activate(&self, key_epoch: u64) -> Result<u64, TableError> {
-        let mut state = self.state.write().unwrap();
-        if state
-            .tx
-            .as_ref()
-            .is_some_and(|active| active.key_epoch() == key_epoch)
-        {
-            return Ok(key_epoch);
-        }
-        if state.staged.as_ref().map(|s| s.key_epoch()) != Some(key_epoch) {
-            return Err(TableError::UnknownEpoch(key_epoch));
-        }
-        let staged = state.staged.take().unwrap();
-        let previous = state.tx.replace(staged);
-        Ok(previous.map(|s| s.key_epoch()).unwrap_or(0))
+pub fn activate(&self, lab_session_id: Option<u32>, key_epoch: u64) -> Result<u64, TableError> {
+    let mut state = self.state.write().unwrap();
+    let (_, peer) = Self::peer_for_op(&mut state, lab_session_id)?;
+    if peer
+        .tx
+        .as_ref()
+        .is_some_and(|active| active.key_epoch() == key_epoch)
+    {
+        return Ok(key_epoch);
     }
+    if peer.staged.as_ref().map(|s| s.key_epoch()) != Some(key_epoch) {
+        return Err(TableError::UnknownEpoch(key_epoch));
+    }
+    let staged = peer.staged.take().unwrap();
+    let previous = peer.tx.replace(staged);
+    Ok(previous.map(|s| s.key_epoch()).unwrap_or(0))
+}
 ```
 
+- `peer_for_op` selects the peer named by the command before the engine checks or changes its epoch.
 - The `RwLock` `write()` holds writers and readers together for a few
   instructions — mutations are rare (one per rotation), so the cost
   disappears next to the benefit of carrying no `ArcSwap` dependency.
@@ -297,7 +299,7 @@ fn derive_key(key: &[u8; 32], index: u32) -> Zeroizing<[u8; 32]> {
   confirmed no-op, not an error.
 - The second stops an out-of-order `Activate` from consuming the
   staging slot — the requested epoch must be exactly the staged one.
-- `state.tx.replace(staged)` is the atomic cut-over: the new epoch
+- `peer.tx.replace(staged)` is the atomic cut-over: the new epoch
   takes over egress and the old one lands back in the `Option` — it
   stays in the `rx` map as *retiring* until the agent's `Retire` ends
   the drain window.
@@ -368,6 +370,8 @@ fn derive_key(key: &[u8; 32], index: u32) -> Zeroizing<[u8; 32]> {
   overflow to raise `NonceExhaustionNeedsRekey`.
 - **Zeroizing** — a wrapper that overwrites memory with zeros on drop,
   so the key does not linger in RAM.
+
+In the session lab, the HTTP service must answer from its own namespace before either client tests the tunnel. Then each client independently checks the response through the exit node.
 
 ## Exercise — predict the wire before looking
 

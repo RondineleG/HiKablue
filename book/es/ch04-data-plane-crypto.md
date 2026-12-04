@@ -279,24 +279,26 @@ fn derive_key(key: &[u8; 32], index: u32) -> Zeroizing<[u8; 32]> {
 ### `activate` — `engine-rust/src/sessions.rs`
 
 ```rust
-    pub fn activate(&self, key_epoch: u64) -> Result<u64, TableError> {
-        let mut state = self.state.write().unwrap();
-        if state
-            .tx
-            .as_ref()
-            .is_some_and(|active| active.key_epoch() == key_epoch)
-        {
-            return Ok(key_epoch);
-        }
-        if state.staged.as_ref().map(|s| s.key_epoch()) != Some(key_epoch) {
-            return Err(TableError::UnknownEpoch(key_epoch));
-        }
-        let staged = state.staged.take().unwrap();
-        let previous = state.tx.replace(staged);
-        Ok(previous.map(|s| s.key_epoch()).unwrap_or(0))
+pub fn activate(&self, lab_session_id: Option<u32>, key_epoch: u64) -> Result<u64, TableError> {
+    let mut state = self.state.write().unwrap();
+    let (_, peer) = Self::peer_for_op(&mut state, lab_session_id)?;
+    if peer
+        .tx
+        .as_ref()
+        .is_some_and(|active| active.key_epoch() == key_epoch)
+    {
+        return Ok(key_epoch);
     }
+    if peer.staged.as_ref().map(|s| s.key_epoch()) != Some(key_epoch) {
+        return Err(TableError::UnknownEpoch(key_epoch));
+    }
+    let staged = peer.staged.take().unwrap();
+    let previous = peer.tx.replace(staged);
+    Ok(previous.map(|s| s.key_epoch()).unwrap_or(0))
+}
 ```
 
+- `peer_for_op` selecciona el par indicado por el comando antes de que el motor compruebe o cambie su época.
 - El `write()` del `RwLock` retiene escritores y lectores juntos por unas
   pocas instrucciones — las mutaciones son raras (una por rotación), así
   que el costo desaparece frente al beneficio de no cargar `ArcSwap`.
@@ -304,7 +306,7 @@ fn derive_key(key: &[u8; 32], index: u32) -> Zeroizing<[u8; 32]> {
   repetida es un no-op confirmado, no un error.
 - La segunda impide que un `Activate` fuera de orden consuma el slot de
   staging — la época pedida debe ser exactamente la que espera.
-- `state.tx.replace(staged)` es el cambio atómico: la época nueva asume
+- `peer.tx.replace(staged)` es el cambio atómico: la época nueva asume
   el egreso y la antigua vuelve al `Option` — sigue en el mapa `rx` como
   *retiring* hasta que el `Retire` del agente cierre la ventana de
   drenaje.
@@ -377,6 +379,8 @@ fn derive_key(key: &[u8; 32], index: u32) -> Zeroizing<[u8; 32]> {
   overflow para disparar `NonceExhaustionNeedsRekey`.
 - **Zeroizing** — wrapper que sobrescribe la memoria con ceros al salir
   de ámbito, para que la clave no quede en RAM.
+
+En el laboratorio de sesiones, el servicio HTTP debe responder desde su propio namespace antes de que los clientes prueben el túnel. Luego cada cliente verifica la respuesta por el nodo de salida.
 
 ## Ejercicio — predice el wire antes de mirar
 

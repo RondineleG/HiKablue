@@ -12,8 +12,8 @@ services, issue certificates, or generate private keys.
 - `install.sh` — installs that tree under `/opt/hikablue/releases/<version>`,
   copies units/samples, creates service users on a real host, and atomically
   moves `/opt/hikablue/current`.
-- `rollback.sh` — atomically moves `current` back to the release recorded in
-  `/opt/hikablue/previous`.
+- `rollback.sh` — restores the previous release's systemd units and
+  atomically switches `/opt/hikablue/current` back to that release.
 - `backup-postgres.sh` / `restore-postgres.sh` — create and transactionally
   restore private, checksummed PostgreSQL custom-format backups.
 - `provision-credentials.sh` — encrypts operator-issued credentials with
@@ -163,11 +163,13 @@ sudo systemctl restart hikablue-engine.service hikablue-agent.service
 sudo systemctl restart hikablue-control.service
 ```
 
-`rollback.sh` only moves the release symlink and records the displaced
-release as the new rollback target. It does not downgrade PostgreSQL data.
-Database migrations must therefore be backward-compatible within the supported
-rollback window; if a migration is irreversible, restore the database backup
-taken before upgrade instead of only rolling back binaries.
+`rollback.sh` checks and stages the previous release's units before it
+changes the installed files. It restores the units, switches `current`, and
+records the displaced release as the new rollback target. Before restarting,
+check that the live settings and credentials match the restored units.
+Keep database migrations backward-compatible within the supported rollback
+window. Restore the pre-upgrade database backup if the older release cannot
+use the upgraded schema.
 
 Before upgrading the control plane, create a private custom-format backup.
 The commands use libpq connection settings and a protected `PGPASSFILE` (or

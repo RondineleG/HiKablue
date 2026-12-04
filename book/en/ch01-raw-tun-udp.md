@@ -210,6 +210,8 @@ always sums to `0xffff`.
 
 **3. The heart of the program** — `src/forward.rs`, `run`
 
+The raw forwarding and peer-learning excerpts below come from the [Phase 1 source at `ece61f1`](https://github.com/RondineleG/HiKablue/blob/ece61f1/engine-rust/src/forward.rs). Chapter 4 follows the protected dataplane.
+
 ```rust
 loop {
     tokio::select! {
