@@ -69,6 +69,7 @@ struct SessionView {
     virtual_ip: Option<String>,
     expires_at: Option<String>,
     key_epoch: Option<u64>,
+    backend_instance_id: Option<String>,
     egress_key: Option<String>,
     ingress_key: Option<String>,
     sender_index: Option<u32>,
@@ -396,9 +397,9 @@ async fn supervise(client: &Client, args: &Args, info: &SessionInfo) -> Result<(
         .context("invalid session URL")?;
     let poll_interval = Duration::from_millis(args.poll_interval_ms);
     let mut running: Option<EngineRun> = None;
-    let mut active_epoch: Option<u64> = None;
+    let mut installed_generation: Option<(String, u64)> = None;
     let mut first_poll = true;
-    let mut shutdown = shutdown_signal();
+    let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
 
     let loop_result: Result<()> = loop {
@@ -413,7 +414,7 @@ async fn supervise(client: &Client, args: &Args, info: &SessionInfo) -> Result<(
         }
 
         if !first_poll {
-            let delay = if active_epoch.is_some() {
+            let delay = if running.is_some() {
                 poll_interval
             } else {
                 poll_interval.min(Duration::from_millis(250))
@@ -457,7 +458,6 @@ async fn supervise(client: &Client, args: &Args, info: &SessionInfo) -> Result<(
                 if let Err(error) = stop_engine(engine).await {
                     break Err(error);
                 }
-                active_epoch = None;
             }
             match view.status.as_str() {
                 "pending" => continue,
@@ -468,7 +468,19 @@ async fn supervise(client: &Client, args: &Args, info: &SessionInfo) -> Result<(
             }
         }
 
-        match compare_epoch(active_epoch, epoch) {
+        let Some(backend_instance_id) = view.backend_instance_id.take().filter(|id| !id.is_empty())
+        else {
+            eprintln!("vpn-cli: waiting for a confirmed backend identity");
+            continue;
+        };
+        // A restored database can rewind the counter. A newly registered backend
+        // still has fresh keys. Retain the last installed generation even if the
+        // engine stopped on pending, so its counters can never start over.
+        let installed_epoch = installed_generation
+            .as_ref()
+            .filter(|(backend, _)| backend == &backend_instance_id)
+            .map(|(_, epoch)| *epoch);
+        match compare_epoch(installed_epoch, epoch) {
             EpochDecision::Stale(current_epoch) => {
                 eprintln!(
                     "vpn-cli: ignoring stale key epoch {epoch}; waiting for epoch {current_epoch}"
@@ -482,7 +494,6 @@ async fn supervise(client: &Client, args: &Args, info: &SessionInfo) -> Result<(
                         break Err(error);
                     }
                 }
-                active_epoch = None;
             }
         }
 
@@ -500,7 +511,7 @@ async fn supervise(client: &Client, args: &Args, info: &SessionInfo) -> Result<(
             info.session_id, epoch, pid
         );
         running = Some(engine);
-        active_epoch = Some(epoch);
+        installed_generation = Some((backend_instance_id, epoch));
     };
 
     if let Some(engine) = running.take() {
@@ -937,8 +948,6 @@ async fn stop_child(child: &mut Child) -> Result<()> {
     Ok(())
 }
 
-// coverage: lab-only begin — installs the manager's signal handler; this path
-// is exercised by the isolated TUN supervisor.
 async fn shutdown_signal() -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -955,11 +964,63 @@ async fn shutdown_signal() -> std::io::Result<()> {
     }
 }
 
-// coverage: lab-only end
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+        net::{TcpListener, TcpStream},
+        time::timeout,
+    };
+
+    async fn accept_request(
+        listener: &TcpListener,
+        method: &str,
+        path: &str,
+    ) -> (TcpStream, String, Vec<u8>) {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut request_line = String::new();
+        reader.read_line(&mut request_line).await.unwrap();
+        assert_eq!(request_line, format!("{method} {path} HTTP/1.1\r\n"));
+        let mut headers = String::new();
+        let mut content_length = 0;
+        loop {
+            let mut header = String::new();
+            assert_ne!(reader.read_line(&mut header).await.unwrap(), 0);
+            if header == "\r\n" {
+                break;
+            }
+            let header = header.to_ascii_lowercase();
+            if let Some(value) = header.strip_prefix("content-length:") {
+                content_length = value.trim().parse().unwrap();
+            }
+            headers.push_str(&header);
+        }
+        let mut body = vec![0; content_length];
+        reader.read_exact(&mut body).await.unwrap();
+        (reader.into_inner(), headers, body)
+    }
+
+    async fn send_response(mut stream: TcpStream, status: &str, body: &str) {
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+    }
+
+    fn sample_info() -> SessionInfo {
+        SessionInfo {
+            session_id: "00000000-0000-4000-8000-000000000001".to_owned(),
+            session_token: Zeroizing::new("test-session-token".to_owned()),
+            subject: "alice".to_owned(),
+            virtual_ip: Ipv4Addr::new(10, 80, 1, 129),
+            expires_at: "2030-01-01T00:00:00+00:00".to_owned(),
+            initial_status: "pending".to_owned(),
+            initial_key_epoch: 7,
+        }
+    }
 
     fn sample_view() -> SessionView {
         SessionView {
@@ -968,6 +1029,7 @@ mod tests {
             virtual_ip: Some("10.80.1.129".to_owned()),
             expires_at: Some("2030-01-01T00:00:00+00:00".to_owned()),
             key_epoch: Some(3),
+            backend_instance_id: Some("test-backend".to_owned()),
             egress_key: Some(STANDARD.encode([1u8; 32])),
             ingress_key: Some(STANDARD.encode([2u8; 32])),
             sender_index: Some(11),
@@ -1076,35 +1138,250 @@ mod tests {
     }
 
     #[test]
-    fn stale_key_epoch_is_ignored_while_waiting_for_newer_epoch() {
-        assert_eq!(compare_epoch(Some(7), 6), EpochDecision::Stale(7));
-        assert_eq!(compare_epoch(Some(7), 7), EpochDecision::Unchanged);
-        assert_eq!(compare_epoch(Some(7), 8), EpochDecision::New);
-        assert_eq!(compare_epoch(None, 1), EpochDecision::New);
+    fn rejects_invalid_client_options() {
+        let mut args = test_args();
+        args.control_url.set_scheme("http").unwrap();
+        assert!(validate_args(&args)
+            .unwrap_err()
+            .to_string()
+            .contains("HTTPS"));
+
+        let mut args = test_args();
+        args.subject.clear();
+        assert!(validate_args(&args).is_err());
+        args.subject = "alice".to_owned();
+        args.ttl_seconds = 29;
+        assert!(validate_args(&args).is_err());
+        args.ttl_seconds = 30;
+        args.poll_interval_ms = 99;
+        assert!(validate_args(&args).is_err());
+        args.poll_interval_ms = 100;
+        args.netns = Some("invalid/netns".to_owned());
+        assert!(validate_args(&args).is_err());
+        args.netns = Some("client-test_1".to_owned());
+        assert!(validate_args(&args).is_ok());
+    }
+
+    #[tokio::test]
+    async fn session_api_retries_creation_and_revokes_using_the_owner_token() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let mut args = test_args();
+        args.control_url = format!("http://{}", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let info = sample_info();
+        let session_path = format!("/v1/sessions/{}", info.session_id);
+        let client = Client::builder().no_proxy().build().unwrap();
+
+        let api = async {
+            for (http_status, body) in [
+                ("503 Service Unavailable", String::new()),
+                (
+                    "202 Accepted",
+                    serde_json::json!({"data": {
+                        "sessionId": info.session_id, "status": "pending", "keyEpoch": 7
+                    }})
+                    .to_string(),
+                ),
+            ] {
+                let (stream, headers, request) =
+                    accept_request(&listener, "POST", "/v1/sessions").await;
+                assert!(headers.contains("idempotency-key: same-key\r\n"));
+                assert!(headers.contains("x-subject: alice\r\n"));
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&request).unwrap(),
+                    serde_json::json!({"nodeId": "edge-1", "ttlSeconds": 180})
+                );
+                send_response(stream, http_status, &body).await;
+            }
+
+            for status in ["revoking", "active"] {
+                let (stream, headers, _) = accept_request(&listener, "DELETE", &session_path).await;
+                assert!(headers.contains("x-session-token: test-session-token\r\n"));
+                assert!(headers.contains("x-subject: alice\r\n"));
+                let body =
+                    serde_json::json!({"data": {"sessionId": info.session_id, "status": status}});
+                send_response(stream, "200 OK", &body.to_string()).await;
+            }
+
+            for status in ["503 Service Unavailable", "403 Forbidden"] {
+                let (stream, _, _) = accept_request(&listener, "GET", &session_path).await;
+                send_response(stream, status, "").await;
+            }
+        };
+
+        let client_calls = async {
+            let url = args.control_url.join("/v1/sessions").unwrap();
+            let created = create_session(&client, url, &args, "same-key")
+                .await
+                .unwrap();
+            assert_eq!(created.session_id, info.session_id);
+            assert_eq!(
+                revoke_session(&client, &args, &info).await.unwrap(),
+                "revoking"
+            );
+            assert!(revoke_session(&client, &args, &info)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("invalid session state"));
+
+            let url = args.control_url.join(&session_path).unwrap();
+            assert!(matches!(
+                fetch_session(&client, &url, &info.subject, &info.session_token).await,
+                Err(PollError::Temporary(_))
+            ));
+            assert!(matches!(
+                fetch_session(&client, &url, &info.subject, &info.session_token).await,
+                Err(PollError::Permanent(_))
+            ));
+        };
+
+        timeout(Duration::from_secs(10), async {
+            tokio::join!(api, client_calls)
+        })
+        .await
+        .expect("complete API test exchanges");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn supervisor_keeps_engine_on_stale_epoch_and_stops_on_sigterm() {
+        use std::os::unix::fs::PermissionsExt;
+
+        const TEST_STATE_DIR: &str = "HIKABLUE_TEST_SUPERVISOR_STATE_DIR";
+        const TEST_CONTROL_URL: &str = "HIKABLUE_TEST_SUPERVISOR_CONTROL_URL";
+        let info = sample_info();
+
+        if let Some(state_dir) = std::env::var_os(TEST_STATE_DIR) {
+            let mut args = test_args();
+            args.state_dir = state_dir.into();
+            args.engine = Some(args.state_dir.join("fake-engine"));
+            args.control_url = std::env::var(TEST_CONTROL_URL).unwrap().parse().unwrap();
+            args.poll_interval_ms = 10;
+            supervise(&Client::builder().no_proxy().build().unwrap(), &args, &info)
+                .await
+                .expect("supervisor stops cleanly");
+            return;
+        }
+
+        async fn accept_poll(listener: &TcpListener, path: &str) -> TcpStream {
+            let (stream, _, _) = accept_request(listener, "GET", path).await;
+            stream
+        }
+
+        async fn respond(
+            stream: TcpStream,
+            info: &SessionInfo,
+            backend: Option<&str>,
+            epoch: u64,
+            status: &str,
+        ) {
+            let mut data = serde_json::json!({
+                "sessionId": info.session_id,
+                "status": status,
+                "virtualIp": info.virtual_ip,
+                "keyEpoch": epoch,
+                "backendInstanceId": backend,
+            });
+            if epoch != 6 {
+                data["egressKey"] = STANDARD.encode([1u8; 32]).into();
+                data["ingressKey"] = STANDARD.encode([2u8; 32]).into();
+                data["senderIndex"] = 11.into();
+                data["peerIndex"] = 22.into();
+            }
+            let body = serde_json::json!({"data": data}).to_string();
+            send_response(stream, "200 OK", &body).await;
+        }
+
+        let state_dir =
+            std::env::temp_dir().join(format!("hikablue-supervisor-{}", Uuid::new_v4()));
+        create_private_directory(&state_dir).unwrap();
+        let _cleanup = DirectoryCleanup::new(state_dir.clone());
+        let fake_engine = state_dir.join("fake-engine");
+        fs::write(&fake_engine, "#!/bin/sh\nexec /bin/sleep 60\n").unwrap();
+        fs::set_permissions(&fake_engine, fs::Permissions::from_mode(0o700)).unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let mut supervisor = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::supervisor_keeps_engine_on_stale_epoch_and_stops_on_sigterm",
+                "--nocapture",
+            ])
+            .env(TEST_STATE_DIR, &state_dir)
+            .env(
+                TEST_CONTROL_URL,
+                format!("http://{}", listener.local_addr().unwrap()),
+            )
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let session_dir = state_dir.join(&info.session_id);
+        let engine_pid_file = session_dir.join("engine.pid");
+        let session_path = format!("/v1/sessions/{}", info.session_id);
+
+        timeout(Duration::from_secs(10), async {
+            respond(
+                accept_poll(&listener, &session_path).await,
+                &info,
+                Some("before-restore"),
+                7,
+                "active",
+            )
+            .await;
+            let poll = accept_poll(&listener, &session_path).await;
+            let original_pid = fs::read_to_string(&engine_pid_file).unwrap();
+            respond(poll, &info, Some("before-restore"), 6, "active").await;
+
+            let poll = accept_poll(&listener, &session_path).await;
+            assert_eq!(fs::read_to_string(&engine_pid_file).unwrap(), original_pid);
+            respond(poll, &info, None, 4, "active").await;
+
+            let poll = accept_poll(&listener, &session_path).await;
+            assert_eq!(fs::read_to_string(&engine_pid_file).unwrap(), original_pid);
+            send_response(poll, "503 Service Unavailable", "").await;
+
+            let poll = accept_poll(&listener, &session_path).await;
+            assert_eq!(fs::read_to_string(&engine_pid_file).unwrap(), original_pid);
+            // The entire pending period can pass between two polls after restore.
+            respond(poll, &info, Some("after-restore"), 5, "active").await;
+
+            let poll = accept_poll(&listener, &session_path).await;
+            assert_ne!(fs::read_to_string(&engine_pid_file).unwrap(), original_pid);
+            respond(poll, &info, Some("after-restore"), 5, "pending").await;
+
+            let poll = accept_poll(&listener, &session_path).await;
+            assert!(!engine_pid_file.exists());
+            respond(poll, &info, Some("after-restore"), 5, "active").await;
+
+            let poll = accept_poll(&listener, &session_path).await;
+            assert!(
+                !engine_pid_file.exists(),
+                "reused a previously installed epoch"
+            );
+            let supervisor_pid = supervisor.id().unwrap() as libc::pid_t;
+            assert_eq!(unsafe { libc::kill(supervisor_pid, libc::SIGTERM) }, 0);
+            respond(poll, &info, Some("after-restore"), 5, "active").await;
+            assert!(supervisor.wait().await.unwrap().success());
+        })
+        .await
+        .expect("supervisor continues polling after the stale epoch and handles SIGTERM");
+
+        assert_eq!(fs::read_dir(session_dir).unwrap().count(), 0);
     }
 
     #[test]
     fn session_info_file_does_not_contain_key_material() {
-        let info = SessionInfo {
-            session_id: "00000000-0000-4000-8000-000000000001".to_owned(),
-            session_token: Zeroizing::new("session-token".to_owned()),
-            subject: "alice".to_owned(),
-            virtual_ip: Ipv4Addr::new(10, 80, 1, 129),
-            expires_at: "2030-01-01T00:00:00+00:00".to_owned(),
-            initial_status: "pending".to_owned(),
-            initial_key_epoch: 1,
-        };
-
-        let content = serde_json::to_string(&SessionInfoFile {
-            session_id: &info.session_id,
-            session_token: info.session_token.as_str(),
-            subject: &info.subject,
-            virtual_ip: info.virtual_ip,
-            expires_at: &info.expires_at,
-            status: &info.initial_status,
-            key_epoch: info.initial_key_epoch,
-        })
-        .expect("session info serializes");
+        let info = sample_info();
+        let dir = std::env::temp_dir().join(format!("hikablue-session-info-{}", Uuid::new_v4()));
+        create_private_directory(&dir).unwrap();
+        let _cleanup = DirectoryCleanup::new(dir.clone());
+        let path = dir.join("session.json");
+        write_session_info(&path, &info).unwrap();
+        let content = fs::read_to_string(path).unwrap();
+        let view: SessionView = serde_json::from_str(&content).unwrap();
+        assert_eq!(view.session_id, info.session_id);
+        assert_eq!(view.key_epoch, Some(info.initial_key_epoch));
 
         assert!(!content.contains("egressKey"));
         assert!(!content.contains("ingressKey"));

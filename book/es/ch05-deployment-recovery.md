@@ -279,17 +279,15 @@ aislado:
 - Consulta esa misma sesión con `X-Subject` y `X-Session-Token`, y rechaza
   cambios en el ID de sesión o la IP virtual. Reintenta errores temporales
   de la API e informa estados terminales.
-- Si una consulta activa devuelve un `key_epoch` menor que el del motor que
-  ya está en ejecución, considera obsoleta la respuesta, mantiene el motor
-  actual y vuelve a consultar. Esa respuesta no es un error fatal que lleve a
-  `run()` a solicitar la revocación de la sesión. La prueba unitaria
-  `stale_key_epoch_is_ignored_while_waiting_for_newer_epoch` cubre esta
-  decisión.
-- Cuando la sesión pasa a `pending`, detiene el motor cliente actual antes
-  de esperar. Cuando vuelve a `active` con una época superior, lee las claves
-  direccionales e índices nuevos, escribe archivos protegidos y arranca un
-  motor nuevo. Con `--netns`, el gestor permanece fuera del namespace para
-  alcanzar la API loopback mientras el motor hijo corre dentro.
+- Una consulta activa incluye `backendInstanceId`. Dentro de ese backend,
+  una época menor es obsoleta y el motor actual sigue en ejecución. Un backend
+  nuevo puede confirmar claves nuevas en una época menor tras una restauración.
+- Una respuesta `pending` detiene el motor. El gestor recuerda el backend y la
+  época instalados para impedir que una respuesta repetida reinicie los
+  contadores con las mismas claves. Una generación activa nueva aporta las
+  claves e índices para el motor de reemplazo. Con `--netns`, el gestor
+  consulta la API loopback desde fuera del namespace del cliente y ejecuta el
+  motor dentro.
 - Al terminar, detiene el hijo, elimina sus archivos protegidos y solicita
   la revocación de la sesión. Los fallos de limpieza o de revocación se
   informan explícitamente.
@@ -432,7 +430,7 @@ personalizados, crea el destino con los mismos valores de `--encoding`,
 `--lc-collate` y `--lc-ctype`, o con las opciones equivalentes de proveedor y
 configuración regional ICU. Como esta restauración no usa `--create`, configura
 por separado en el destino el propietario, los privilegios, los comentarios y
-los ajustes de base de datos que necesite la aplicación. Detén el control
+los ajustes de base de datos después de restaurar y antes de iniciar el control plane. Detén el control
 plane y los agentes y motores de todos los nodos antes de restaurar; déjalos
 detenidos hasta verificarla. Antes de crear o restaurar el destino, configura
 `PGUSER` con el rol administrador y la autenticación protegida mediante
@@ -508,7 +506,7 @@ observaciones separadas: la release compiló, el motor descartó/reenvió
 paquetes y la comprobación HTTP devolvió el cuerpo exacto
 `hikablue-m4-ok` por la sesión nueva.
 
-## Estado actual de verificación del milestone 5
+## Verificación del milestone 5 en Windows
 
 Estas son observaciones de las correcciones de revisión en la estación Windows
 de desarrollo. Una comprobación bloqueada antes de sus assertions no es un
@@ -537,11 +535,35 @@ $dotnet = Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
 & $dotnet test control-dotnet\VpnControl.Tests\VpnControl.Tests.csproj --no-restore --filter 'FullyQualifiedName~BackendRestartRekeysSessionsAfterConfirmedEmptyStateAndKeepsTheirLeases|FullyQualifiedName~RevocationDuringBackendResetIsFinalizedByEmptyStateAck|FullyQualifiedName~ReaperDefersExpiredRevokeUntilPendingResetAck|FullyQualifiedName~UnicodeSessionTokenSecretUsesUtf8ByteLength'
 ```
 
-La compilación del CLI Rust no está verificada. No se observó forwarding de
-paquetes ni conectividad de aplicación para el rekey de la misma sesión.
-Reproduce el flujo en el laboratorio Linux aislado y autorizado con
-`tests/lab/session-e2e.sh --engine-restart`; no envíes UDP de prueba a
-endpoints externos o de producción.
+## Verificación del milestone 5 en Debian
+
+En Debian 13, `cargo test --locked --bin vpn-cli` compiló la CLI y superó
+la prueba de muerte del padre y la del supervisor. La prueba del supervisor
+usa una API en loopback y un motor simulado. Observa el mismo PID tras la
+respuesta obsoleta, un PID nuevo en una época menor tras el cambio de backend y la limpieza con
+`SIGTERM`. La suite .NET superó 173 pruebas con Docker y SDK 10.0.404.
+También pasaron las pruebas offline de credenciales y backup/restauración.
+En un contenedor aislado de PostgreSQL 16.16, un propietario sin privilegios
+de superusuario respaldó una tabla, restauró su fila en un destino vacío y
+recibió un rechazo al intentar restaurar sobre un destino poblado cuya fila
+existente se conservó.
+
+En Debian 13, `tests/lab/session-e2e.sh --database-restore` pasó en un
+contenedor aislado sin red externa. El motor reenvió tráfico tras restaurar
+y registró 10 paquetes recibidos y 10 transmitidos. El cliente volvió a
+recibir el cuerpo HTTP exacto `hikablue-m4-ok` en la época 3 después de
+operar en la época 5 antes de la restauración. Conservó el ID de sesión, el
+token, la IP y la concesión. La finalización abrupta del motor eliminó
+`tun0` y su ruta conectada. El ACK del nodo completó la revocación y liberó
+la concesión.
+
+Al restaurar la base de datos, el plano de control responde HTTP `503`
+para una sesión activa del backup hasta que el backend correspondiente se
+autentique y confirme su registro. La prueba del supervisor abarca una
+consulta obsoleta del mismo backend, una respuesta sin confirmar, un backend
+nuevo en una época menor y el rechazo de claves ya instaladas después de
+detener el motor. El ejercicio aislado es
+`tests/lab/session-e2e.sh --database-restore`.
 
 ## Mapa de requisitos
 
@@ -550,21 +572,23 @@ endpoints externos o de producción.
 | instalación Debian repetible | `deploy/debian/build-release.sh`, `install.sh` | `tests/deploy/install-rollback.test.sh` |
 | upgrade y rollback binario | `deploy/debian/rollback.sh` | misma prueba offline |
 | propiedad de servicios | `deploy/debian/systemd/`, `service-scripts/` | sintaxis shell/revisión estática + verificación real de sockets bajo systemd |
-| rekey de la misma sesión tras reinicio del backend | `control-dotnet/VpnControl/Services/NodeChannelService.cs`, `control-dotnet/VpnControl/Services/SessionProvisioning.cs`, `engine-rust/src/bin/vpn-cli.rs` | test de integración bloqueado antes de sus assertions por falta de Docker; falta ejecutar el laboratorio aislado actual `--engine-restart` |
-| revocación durante un reset pendiente | `NodeChannelService.cs`, `SessionService.cs` | `RevocationDuringBackendResetIsFinalizedByEmptyStateAck` (bloqueado antes de las assertions por falta de Docker) |
-| expiración durante un reset pendiente | `LeaseReaperWorker.cs`, `NodeChannelService.cs` | `ReaperDefersExpiredRevokeUntilPendingResetAck` (bloqueado antes de las assertions por falta de Docker) |
-| época de clave obsoleta del cliente | `vpn-cli.rs:compare_epoch` | `stale_key_epoch_is_ignored_while_waiting_for_newer_epoch` (bloqueado antes de compilar el proyecto porque falta MSVC `link.exe`) |
+| rekey de la misma sesión tras reinicio del backend | `control-dotnet/VpnControl/Services/NodeChannelService.cs`, `control-dotnet/VpnControl/Services/SessionProvisioning.cs`, `engine-rust/src/bin/vpn-cli.rs` | `BackendRestartRekeysSessionsAfterConfirmedEmptyStateAndKeepsTheirLeases` (prueba de integración en Debian superada con Docker) |
+| revocación durante un reset pendiente | `NodeChannelService.cs`, `SessionService.cs` | `RevocationDuringBackendResetIsFinalizedByEmptyStateAck` (prueba en Debian superada con Docker) |
+| expiración durante un reset pendiente | `LeaseReaperWorker.cs`, `NodeChannelService.cs` | `ReaperDefersExpiredRevokeUntilPendingResetAck` (prueba en Debian superada con Docker) |
+| época de clave obsoleta del cliente | `vpn-cli.rs:supervise` | `supervisor_keeps_engine_on_stale_epoch_and_stops_on_sigterm` — el motor simulado continúa después de una consulta obsoleta, se reemplaza con un backend nuevo en una época menor y se detiene con SIGTERM |
+| restauración con un cliente en ejecución | `SessionService.cs`, `NodeStreamRegistry.cs`, `vpn-cli.rs` | `ArchivedActiveKeysAreWithheldUntilTheMatchingBackendRegisters`, `tests/lab/session-e2e.sh --database-restore` |
 | pérdida de stream reconcilia | outbox/NodeChannel del milestone 4 | `tests/lab/session-e2e.sh --drop` |
 | restauración de red | propiedad TUN transitoria y supervisión de `vpn-cli` | limpieza histórica del TUN observada; rekey/restauración de ruta actuales pendientes del laboratorio Linux |
-| vida del motor ligada al gestor cliente | `engine-rust/src/bin/vpn-cli.rs` | prueba Linux `parent_death_signal_terminates_engine_child`; no ejecutada en esta estación Windows |
-| credenciales systemd cifradas | `deploy/debian/provision-credentials.sh`, units systemd, `control-dotnet/VpnControl/Security/SystemdCredentialConfiguration.cs` | 3 pruebas C# pasan; test shell offline bloqueado por modos NTFS; no hay prueba actual con systemd real |
-| longitud UTF-8 del secreto de token de sesión | `SystemdCredentialConfiguration.cs`, `SessionService.cs` | test de configuración acepta un secreto multibyte; `UnicodeSessionTokenSecretUsesUtf8ByteLength` bloqueado antes de las assertions por falta de Docker |
-| backup y restauración PostgreSQL en destino exacto | `deploy/debian/backup-postgres.sh`, `deploy/debian/restore-postgres.sh` | el test offline comprueba los bits ejecutables de los helpers, el CASE completo, separa la lista del archivo de los intentos de restauración y rechaza destinos no vacíos; bloqueado por modos NTFS; no se observó una restauración real |
+| vida del motor ligada al gestor cliente | `engine-rust/src/bin/vpn-cli.rs` | `parent_death_signal_terminates_engine_child` (prueba de regresión en Debian superada con un proceso hijo simulado) |
+| credenciales systemd cifradas | `deploy/debian/provision-credentials.sh`, units systemd, `control-dotnet/VpnControl/Security/SystemdCredentialConfiguration.cs` | `SystemdCredentialConfigurationTests`, `tests/deploy/credentials.test.sh` (pruebas de configuración y rotación offline superadas en Debian) |
+| longitud UTF-8 del secreto de token de sesión | `SystemdCredentialConfiguration.cs`, `SessionService.cs` | `UnicodeSessionTokenSecretUsesUtf8ByteLength` (prueba en Debian superada con Docker) |
+| backup y restauración PostgreSQL en destino exacto | `deploy/debian/backup-postgres.sh`, `deploy/debian/restore-postgres.sh` | pruebas offline y restauración en PostgreSQL 16.16 con un propietario sin privilegios de superusuario |
 
 ## Glosario
 
 - **AmbientCapabilities** — ajuste systemd que da capacidades Linux
   enumeradas a un proceso no root; aquí el motor recibe `CAP_NET_ADMIN`.
+- **`backendInstanceId`** — campo REST que identifica el backend registrado cuyas claves devuelve la respuesta de sesión activa.
 - **`backend_instance_id`** — identificador aleatorio de una instancia viva
   del plano de datos. Un reinicio debe crear otro.
 - **CAP_NET_ADMIN** — capacidad Linux necesaria para administrar interfaces
@@ -601,6 +625,14 @@ endpoints externos o de producción.
 - **`createdb`** — comando de PostgreSQL que crea el destino vacío para la restauración.
 - **`template0`** — plantilla PostgreSQL prístina que crea una base sin objetos de aplicación copiados de otra plantilla.
 - **`pg_restore`** — utilidad PostgreSQL que reconstruye objetos y datos de un archivo custom-format de `pg_dump`.
+- **`--preserve-env`** — opción de `sudo` que conserva las variables de entorno indicadas al ejecutar el script de backup o restauración.
+- **`libpq`** — biblioteca cliente de PostgreSQL que lee la configuración de conexión de herramientas como `createdb` y `pg_restore`.
+- **`PGUSER`** — variable de libpq que selecciona el rol de conexión de PostgreSQL.
+- **`PGPASSFILE`** — variable de libpq que indica la ruta al archivo protegido de contraseñas.
+- **`PGHOST`** — variable de libpq que selecciona el servidor o el directorio del socket Unix.
+- **`PGPORT`** — variable de libpq que selecciona el puerto del servidor.
+- **`pg_user_mappings`** — vista de PostgreSQL que permite detectar mapeos de usuarios con privilegios de propietario de la base.
+- **`SIGTERM`** — señal Unix que el supervisor procesa para finalizar el hijo y eliminar su estado.
 - **`--single-transaction`** — opción de `pg_restore` que confirma toda la restauración en una transacción o la revierte ante un error.
 - **`--clean`** — opción de `pg_restore` que elimina solo objetos incluidos en el archivo; no elimina objetos ausentes de él.
 - **locale de base de datos** — codificación y reglas de orden/clasificación de caracteres de la base; el destino nuevo debe coincidir con la fuente si esos valores son personalizados.
@@ -679,4 +711,5 @@ credenciales al repositorio.
 - `r4` — rekey de la misma sesión tras confirmar el estado vacío, supervisión de época por el cliente del laboratorio, backup/restauración PostgreSQL y credenciales systemd cifradas con clave del host. Los bloqueos de verificación actuales y la prueba Linux aislada pendiente se registran aparte de los resultados históricos.
 - `r5` — correcciones de revisión: sincroniza revocación con el reset del backend y recarga el estado de sesión en los ACK; exige un destino PostgreSQL vacío; mide secretos de sesión en bytes UTF-8 de forma coherente; termina el motor Linux cuando muere su gestor `vpn-cli`. Las comprobaciones de integración Linux/PostgreSQL siguen sin verificar en esta estación Windows.
 - `r6` — correcciones de revisión: ignora épocas de clave obsoletas sin provocar revocación; pospone la revocación por expiración hasta el ACK de un reset pendiente; completa el CASE de la verificación PostgreSQL y separa la lectura del archivo de los intentos de restauración; marca los helpers de despliegue como ejecutables; conserva la configuración libpq a través de `sudo`; limpia como root el estado del laboratorio que le pertenece; incluye `vpn-cli` en cobertura y prueba varios spans lab-only. Los bloqueos de plataforma siguen registrados arriba.
-
+- `r7` — La comprobación previa de restauración de PostgreSQL funciona con un propietario sin privilegios de superusuario. La prueba Linux del supervisor cubre una consulta obsoleta, el reemplazo del motor y la limpieza con SIGTERM. El script de credenciales construye el enlace temporal a partir de la ruta ya inicializada.
+- `r8` — El estado de sesión asocia la época con un backend autenticado. El laboratorio de restauración comprueba la recuperación en una época menor con el cliente en ejecución.

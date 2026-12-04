@@ -69,7 +69,8 @@ validate_version_link() {
 }
 
 replace_link() {
-    local link=$1 target=$2 temporary="$role_root/.$(basename -- "$link").$$"
+    local link=$1 target=$2
+    local temporary="$role_root/.${link##*/}.$$"
     ln -s -- "$target" "$temporary"
     mv -Tf -- "$temporary" "$link"
 }

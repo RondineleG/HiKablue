@@ -26,4 +26,5 @@ public sealed record SessionView(
     uint? SenderIndex = null,
     uint? PeerIndex = null,
     string? SessionToken = null,
-    long KeyEpoch = 0);
+    long KeyEpoch = 0,
+    string? BackendInstanceId = null);

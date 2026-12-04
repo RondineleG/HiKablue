@@ -66,6 +66,15 @@ Persist the following states: `pending`, `active`, `revoking`, `revoked`, and `f
 | `backend_instance_id` | Fresh identifier for one running data-plane instance, reported at registration and checked in commands and ACKs. A backend restart triggers reconciliation and invalidates lab keys bound to that instance. |
 | `key_epoch` | Identifier for fresh directional keys and their send counters and receive windows. It changes on rekey or restart of either lab endpoint, independently of the control stream and desired revision. |
 
+Active session responses carry the authenticated `backendInstanceId` in the REST
+body. The control plane returns HTTP `503` for an active database row until the
+matching backend completes registration in the current control-plane process.
+A gRPC stream disconnect preserves that evidence. The client tracks its last
+installed backend identity and epoch together. Within the same backend, only
+a higher epoch can replace the installed keys, including after the client
+temporarily stops its engine. A fresh backend can use a lower numerical epoch
+after database restore because it provisions fresh directional keys.
+
 **Command delivery.** Include `command_id`, `node_id`, `stream_epoch`, `backend_instance_id`, desired `revision`, deadline, and payload. ACKs echo the identifiers and report the applied revision and outcome. Accept ACKs only from the current authenticated stream for the current backend instance and matching command. A replacement stream must not become visible to the dispatcher before its registration transaction commits; hide the superseded stream while registration is in progress so no command can be stamped with a generation whose invalidation or reset is still uncommitted. Once a newer registration has been prepared, an older in-flight registration must abort rather than overwrite the node identity or enqueue another reset. Apply at-least-once delivery idempotently and request a snapshot on a revision gap. A rejected or partially applied snapshot does not advance the applied revision or release leases. Reread applied state and reconcile before reporting success. Define the messages in `edge_orchestrator.proto` and reserve removed fields.
 
 **Snapshot validation and deletion guard.** Read desired state and revision in one consistent database transaction. A read error aborts publication. Frame the raw serialized peer list with its byte length, declared peer count, and SHA-256 digest; verify all three against the received bytes and decoded list before mutation. Reject stale revisions, duplicate identities, invalid entries, and snapshots for a different node or backend. Treat accidental empty reads, truncated payloads, and invalid digests as errors, leaving the applied state intact.
@@ -153,8 +162,8 @@ are preserved rather than renumbered:
   two-client HTTP connectivity, revocation without interrupting the other
   client, reconciliation after gRPC loss, and local expiry across an agent
   restart all passed in the isolated laboratory.
-- **5 · Deployment and recovery — implementation updated; the new recovery
-  path is not yet validated.** Debian release construction, idempotent
+- **5 · Deployment and recovery — validated in the isolated Linux lab.**
+  Debian release construction, idempotent
   installation, binary upgrade/rollback, PostgreSQL backup/restore tooling,
   and host-key-encrypted systemd credential delivery are implemented. The
   backend-restart flow now retains each non-expired API session and lease,
@@ -162,21 +171,26 @@ are preserved rather than renumbered:
   indexes, a `key_epoch`, and a numeric wire session ID. `vpn-cli` follows
   the owner-authenticated session, stops the old client engine, and starts it
   with the new epoch. The prior observed restart run at baseline
-  `c5772ccf7b60` used fresh-session recovery and is historical evidence only;
-  it does not verify the current same-session behavior. Run
-  `tests/checks.sh --lab` in the isolated Linux lab before marking the
-  updated flow validated. Review hardening reloads session rows on ACKs,
+  `c5772ccf7b60` used fresh-session recovery.
+  `tests/lab/session-e2e.sh --database-restore` verifies the current
+  same-session behavior, including a restart followed by a restore of an
+  older backup. Review hardening reloads session rows on ACKs,
   serializes revocation with a pending backend reset, measures token secrets
   in UTF-8 bytes, binds the Linux engine child to `vpn-cli` with a
   parent-death signal, and defers expiration revocation until a pending
-  backend-reset ACK confirms the peer is absent. While the client engine is
-  running, a lower key epoch from a status poll is stale data: keep the
-  current engine and continue polling instead of treating it as fatal and
-  requesting session revocation. PostgreSQL restore now requires a fresh
-  empty target and remains transactional; create it with matching source
-  database encoding/locale and required database-level access settings.
-  Linux and PostgreSQL verification is still pending. Full-tunnel rollback
-  and production-network validation remain deferred.
+  backend-reset ACK confirms the peer is absent. Within the same registered
+  backend, a lower key epoch leaves the running engine in place while the
+  client keeps polling. A backend registered after a restore can provision
+  fresh keys with a lower epoch. PostgreSQL restore requires a fresh
+  empty target and remains transactional. Create the target with matching
+  source encoding and locale. Apply any database-level access settings after
+  the restore and before starting the control plane. Debian 13 tests covered
+  client supervision with a simulated engine and a PostgreSQL 16.16 restore
+  as a non-superuser database owner. The isolated lab recorded 10 received
+  and 10 transmitted packets after restore and observed the HTTP body
+  through the same client session as its key epoch went from 5 to 3.
+  Abrupt termination removed the transient TUN and its connected route.
+  Full-tunnel rollback and production-network validation remain deferred.
 - **6 — pending.** WireGuard follows deployment/recovery. Full tunneling
   and the HTTP check still depend on the deferred forwarding/NAT work above.
 

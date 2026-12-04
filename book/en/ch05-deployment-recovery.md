@@ -278,18 +278,14 @@ new backend ID
 - It polls that same session with `X-Subject` and `X-Session-Token`, and
   rejects a changed session ID or virtual IP. A temporary API failure is
   retried; a terminal session state is reported.
-- If an active poll returns a `key_epoch` below the running engine's epoch,
-  it treats the response as stale, keeps the current engine running, and
-  polls again. A stale response is not a fatal supervision error that would
-  cause `run()` to request session revocation. The unit test
-  `stale_key_epoch_is_ignored_while_waiting_for_newer_epoch` covers the
-  epoch decision.
-- When the session becomes `pending`, it stops the existing client engine
-  before waiting. Once the session is `active` at a higher epoch, it reads
-  the new directional keys and wire indexes, writes protected key files, and
-  starts a replacement engine. With `--netns`, the manager stays outside the
-  client namespace to reach the loopback API while the child engine runs
-  inside it.
+- An active poll carries `backendInstanceId`. Within that backend, a lower
+  epoch is stale and leaves the current engine in place. A new backend can
+  confirm fresh keys at a lower epoch after a database restore.
+- A `pending` response stops the current engine. The manager remembers its
+  last installed backend and epoch so a repeated response cannot restart the
+  same keys with counters reset. A fresh active generation supplies the keys
+  and wire indexes for a replacement engine. With `--netns`, the manager polls
+  the loopback API outside the client namespace and runs its engine inside it.
 - On shutdown it stops the child, removes its protected files, and requests
   session revocation. A failed cleanup or revocation request is surfaced.
 - On Linux, it sets `PR_SET_PDEATHSIG` to `SIGKILL` on the child before
@@ -427,7 +423,7 @@ source database's custom encoding or locale; if the source uses custom
 settings, create the target with matching `--encoding`, `--lc-collate`, and
 `--lc-ctype` values, or matching ICU provider/locale options. Because this
 restore does not use `--create`, configure any required database owner,
-privileges, comments, and database-level settings on the target separately.
+privileges, comments, and database-level settings after the restore and before starting the control plane.
 Before creating or restoring the target, set `PGUSER` to the database
 administrator role and configure protected authentication through `PGPASSFILE`
 or an approved local identity; set `PGHOST` and `PGPORT` when needed. Do not
@@ -500,7 +496,7 @@ connectivity were separate observations: the release built, the engine
 dropped/forwarded packets, and the HTTP assertion returned the exact body
 `hikablue-m4-ok` through the fresh session.
 
-## Current milestone-5 verification status
+## Milestone 5 verification on Windows
 
 These are observations from the review-fix changes on the Windows development
 workstation. A check blocked before its assertions is not a pass.
@@ -527,11 +523,32 @@ $dotnet = Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
 & $dotnet test control-dotnet\VpnControl.Tests\VpnControl.Tests.csproj --no-restore --filter 'FullyQualifiedName~BackendRestartRekeysSessionsAfterConfirmedEmptyStateAndKeepsTheirLeases|FullyQualifiedName~RevocationDuringBackendResetIsFinalizedByEmptyStateAck|FullyQualifiedName~ReaperDefersExpiredRevokeUntilPendingResetAck|FullyQualifiedName~UnicodeSessionTokenSecretUsesUtf8ByteLength'
 ```
 
-Rust CLI compilation is unverified. Neither packet forwarding nor application
-connectivity has been observed for same-session rekey. Reproduce the flow in
-the authorized isolated Linux lab with
-`tests/lab/session-e2e.sh --engine-restart`; do not direct test UDP at
-external or production endpoints.
+## Milestone 5 verification on Debian
+
+On Debian 13, `cargo test --locked --bin vpn-cli` compiled the CLI and
+passed the parent-death test and the supervisor test. The supervisor test
+uses a loopback API and a simulated engine. It observes the same engine PID
+after a stale response, a new PID at a lower epoch on a fresh backend, and cleanup on
+`SIGTERM`. The .NET suite passed 173 tests with Docker and SDK 10.0.404.
+The offline credential and backup/restore tests passed. In an isolated
+PostgreSQL 16.16 container, a non-superuser database owner backed up a table,
+restored its row into an empty target, and was refused a populated target
+whose existing row was preserved.
+
+On Debian 13, `tests/lab/session-e2e.sh --database-restore` passed in an
+isolated container without external networking. The engine forwarded traffic
+after the restore and reported 10 received and 10 transmitted packets. The
+client again received the exact HTTP body `hikablue-m4-ok` at epoch 3 after
+running at epoch 5 before the restore. The same session ID, token, IP and
+lease remained usable. An abrupt client engine exit removed `tun0` and its
+connected route. The node ACK completed revocation and released the lease.
+
+For database restore, the control plane responds with HTTP `503` for an
+archived active session until the matching backend has authenticated and
+committed registration. The supervisor test covers a stale same-backend poll,
+an unconfirmed response, a new backend at a lower epoch, and rejection of
+previously installed keys after a stop. The isolated integration exercise
+is `tests/lab/session-e2e.sh --database-restore`.
 
 ## Requirement map
 
@@ -540,21 +557,23 @@ external or production endpoints.
 | repeatable Debian installation | `deploy/debian/build-release.sh`, `install.sh` | `tests/deploy/install-rollback.test.sh` |
 | upgrade and binary rollback | `deploy/debian/rollback.sh` | same offline test |
 | service ownership | `deploy/debian/systemd/`, `service-scripts/` | shell syntax/static review + real systemd socket check |
-| same-session rekey after backend restart | `control-dotnet/VpnControl/Services/NodeChannelService.cs`, `control-dotnet/VpnControl/Services/SessionProvisioning.cs`, `engine-rust/src/bin/vpn-cli.rs` | rekey integration test blocked before assertions by unavailable Docker; current isolated `--engine-restart` run is pending |
-| revoke during a pending backend reset | `NodeChannelService.cs`, `SessionService.cs` | `RevocationDuringBackendResetIsFinalizedByEmptyStateAck` (blocked before assertions by unavailable Docker) |
-| expiry during a pending backend reset | `LeaseReaperWorker.cs`, `NodeChannelService.cs` | `ReaperDefersExpiredRevokeUntilPendingResetAck` (blocked before assertions by unavailable Docker) |
-| stale client key epoch | `vpn-cli.rs:compare_epoch` | `stale_key_epoch_is_ignored_while_waiting_for_newer_epoch` (blocked before project compilation because MSVC `link.exe` is missing) |
+| same-session rekey after backend restart | `control-dotnet/VpnControl/Services/NodeChannelService.cs`, `control-dotnet/VpnControl/Services/SessionProvisioning.cs`, `engine-rust/src/bin/vpn-cli.rs` | `BackendRestartRekeysSessionsAfterConfirmedEmptyStateAndKeepsTheirLeases` (Debian integration test passed with Docker) |
+| revoke during a pending backend reset | `NodeChannelService.cs`, `SessionService.cs` | `RevocationDuringBackendResetIsFinalizedByEmptyStateAck` (Debian test passed with Docker) |
+| expiry during a pending backend reset | `LeaseReaperWorker.cs`, `NodeChannelService.cs` | `ReaperDefersExpiredRevokeUntilPendingResetAck` (Debian test passed with Docker) |
+| stale client key epoch | `vpn-cli.rs:supervise` | `supervisor_keeps_engine_on_stale_epoch_and_stops_on_sigterm` — simulated engine continues after a stale poll, restarts on a new backend at a lower epoch, and stops on SIGTERM |
+| database restore while a client stays running | `SessionService.cs`, `NodeStreamRegistry.cs`, `vpn-cli.rs` | `ArchivedActiveKeysAreWithheldUntilTheMatchingBackendRegisters`, `tests/lab/session-e2e.sh --database-restore` |
 | stream loss still reconciles | milestone-4 outbox/NodeChannel | `tests/lab/session-e2e.sh --drop` |
-| network restoration | transient TUN ownership and `vpn-cli` supervision | historical TUN cleanup observed; current rekey/route recreation awaits the Linux lab |
-| engine lifetime follows the client manager | `engine-rust/src/bin/vpn-cli.rs` | Linux-only `parent_death_signal_terminates_engine_child` test; not run on this Windows workstation |
-| encrypted systemd credentials | `deploy/debian/provision-credentials.sh`, systemd units, `control-dotnet/VpnControl/Security/SystemdCredentialConfiguration.cs` | 3 C# configuration tests pass; offline shell test blocked by NTFS mode semantics; no current real-systemd credential test |
-| UTF-8 session-token secret length | `SystemdCredentialConfiguration.cs`, `SessionService.cs` | config test accepts a multibyte secret; `UnicodeSessionTokenSecretUsesUtf8ByteLength` is blocked before assertions by unavailable Docker |
-| PostgreSQL backup and exact restore target | `deploy/debian/backup-postgres.sh`, `deploy/debian/restore-postgres.sh` | offline test checks helper executable bits, the complete CASE query, archive-list separation, and rejection of non-empty targets; blocked by NTFS mode semantics; no real PostgreSQL restore observed |
+| network restoration | transient TUN ownership and `vpn-cli` supervision | Debian lab observed route recreation after rekey and TUN/route cleanup after abrupt termination |
+| engine lifetime follows the client manager | `engine-rust/src/bin/vpn-cli.rs` | `parent_death_signal_terminates_engine_child` (Debian regression passed with a simulated child process) |
+| encrypted systemd credentials | `deploy/debian/provision-credentials.sh`, systemd units, `control-dotnet/VpnControl/Security/SystemdCredentialConfiguration.cs` | `SystemdCredentialConfigurationTests`, `tests/deploy/credentials.test.sh` (Debian configuration and offline rotation tests passed) |
+| UTF-8 session-token secret length | `SystemdCredentialConfiguration.cs`, `SessionService.cs` | `UnicodeSessionTokenSecretUsesUtf8ByteLength` (Debian test passed with Docker) |
+| PostgreSQL backup and exact restore target | `deploy/debian/backup-postgres.sh`, `deploy/debian/restore-postgres.sh` | offline guard tests and a PostgreSQL 16.16 round trip as a non-superuser owner |
 
 ## Glossary
 
 - **AmbientCapabilities** — systemd setting that gives a non-root process a
   listed Linux capability; here the engine receives `CAP_NET_ADMIN`.
+- **`backendInstanceId`** — REST field identifying the registered backend whose keys the active session response carries.
 - **`backend_instance_id`** — random identifier of one running data-plane
   process. A restart must produce a new one.
 - **CAP_NET_ADMIN** — Linux capability required for network-interface and
@@ -592,6 +611,14 @@ external or production endpoints.
 - **`createdb`** — PostgreSQL command that creates the empty restore target.
 - **`template0`** — pristine PostgreSQL template used to create a database without application objects copied from another template.
 - **`pg_restore`** — PostgreSQL utility that reconstructs objects and data from a custom-format `pg_dump` archive.
+- **`--preserve-env`** — `sudo` option that keeps the named environment variables when invoking the backup or restore helper.
+- **`libpq`** — PostgreSQL client library that reads connection settings for tools such as `createdb` and `pg_restore`.
+- **`PGUSER`** — libpq variable that selects the PostgreSQL login role.
+- **`PGPASSFILE`** — libpq variable that points to the protected password file.
+- **`PGHOST`** — libpq variable that selects the server host or Unix socket directory.
+- **`PGPORT`** — libpq variable that selects the server port.
+- **`pg_user_mappings`** — PostgreSQL view used to detect user mappings with ordinary database owner privileges.
+- **`SIGTERM`** — Unix termination signal that the supervisor handles to stop the child and remove its state.
 - **`--single-transaction`** — `pg_restore` option that commits the restore as one transaction or rolls it back on error.
 - **`--clean`** — `pg_restore` option that drops only archive-listed objects; it does not remove objects absent from the archive.
 - **database locale** — the encoding and collation/character-classification settings of a database; a fresh restore target must match the source when those settings are customized.
@@ -669,4 +696,5 @@ repository.
 - `r4` — same-session rekey after confirmed empty-state reconciliation, lab client epoch supervision, PostgreSQL backup/restore, and host-key-encrypted systemd credential staging. Current verification blockers and the pending isolated Linux acceptance run are recorded separately from historical results.
 - `r5` — review fixes: serialize revocation with backend reset and reload session state on ACKs; require an empty PostgreSQL restore target; use UTF-8 byte length consistently for session secrets; terminate the Linux engine when its `vpn-cli` manager dies. Linux/PostgreSQL integration checks remain unverified in this Windows environment.
 - `r6` — review fixes: ignore stale client key epochs without triggering session revocation; defer expiration revocation until a pending backend-reset ACK; complete the restore-target CASE expression and distinguish archive listing from restore attempts; mark deployment helpers executable; preserve libpq settings through `sudo`; clean root-owned lab state as root; include `vpn-cli` in coverage and test multiple lab-only spans. Current platform blockers remain listed above.
-
+- `r7` — PostgreSQL restore preflight works with a non-superuser owner. A Linux supervisor test covers a stale poll, engine replacement, and SIGTERM cleanup. The credential helper constructs temporary links from the initialized link path.
+- `r8` — Session status couples the epoch to an authenticated backend. The database-restore lab exercises recovery at a lower epoch with the client still running.

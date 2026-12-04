@@ -20,6 +20,7 @@ public sealed class SessionServiceTests : IAsyncLifetime
 {
     private readonly PostgreSqlContainer _pg =
         new PostgreSqlBuilder("postgres:16-alpine").Build();
+    private readonly NodeStreamRegistry _streams = new();
 
     private NodeRegistry _registry = null!;
     private SessionService _service = null!;
@@ -51,7 +52,7 @@ public sealed class SessionServiceTests : IAsyncLifetime
                 ["VpnControl:IpPoolCidr"] = poolCidr,
                 ["VpnControl:SessionTokenSecret"] = sessionTokenSecret
             }).Build(),
-        NullLogger<SessionService>.Instance);
+        NullLogger<SessionService>.Instance, _streams);
 
     private void BeatNode(string nodeId = "node-a", bool healthy = true) =>
         _registry.Record(new Heartbeat(nodeId, healthy, null));
@@ -247,6 +248,48 @@ public sealed class SessionServiceTests : IAsyncLifetime
         Assert.Equal(EResultStatus.EntityNotFound,
             (await _service.GetSessionAsync(id, "mallory", false, token)).Status);
         Assert.True((await _service.GetSessionAsync(id, "mallory", true)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task ArchivedActiveKeysAreWithheldUntilTheMatchingBackendRegisters()
+    {
+        const string idempotencyKey = "archived-session";
+        BeatNode();
+        var request = new CreateSessionRequest();
+        var created = (await _service.CreateSessionAsync(request, "alice", idempotencyKey)).Data!;
+        await using (var db = NewDb())
+        {
+            var row = await db.Sessions.SingleAsync();
+            row.Status = SessionStatus.Active;
+            var node = await db.Nodes.SingleAsync();
+            node.BackendInstanceId = "new-backend";
+            await db.SaveChangesAsync();
+        }
+
+        Task<RequestResult<SessionView>> Poll() =>
+            _service.GetSessionAsync(created.SessionId, "alice", false, created.SessionToken);
+
+        var unregistered = await Poll();
+        Assert.Equal(EResultStatus.Unavailable, unregistered.Status);
+        Assert.Null(unregistered.Data);
+        var replay = await _service.CreateSessionAsync(request, "alice", idempotencyKey);
+        Assert.Equal(EResultStatus.Unavailable, replay.Status);
+        Assert.Null(replay.Data);
+
+        using var staleClosed = new CancellationTokenSource();
+        _streams.Attach("node-a", "old-backend", null!, staleClosed);
+        Assert.Equal(EResultStatus.Unavailable, (await Poll()).Status);
+
+        using var currentClosed = new CancellationTokenSource();
+        var prepared = _streams.BeginAttach("node-a", "new-backend", null!, currentClosed);
+        Assert.Equal(EResultStatus.Unavailable, (await Poll()).Status);
+        Assert.True(_streams.Publish("node-a", prepared));
+        var restored = await Poll();
+        Assert.Equal("new-backend", restored.Data!.BackendInstanceId);
+        Assert.NotNull(restored.Data.EgressKey);
+
+        _streams.Detach("node-a", prepared.StreamEpoch);
+        Assert.Equal("new-backend", (await Poll()).Data!.BackendInstanceId);
     }
 
     [Fact]

@@ -41,7 +41,8 @@ check "node-a cert verifies against CA" openssl verify -CAfile "$WORK/ca/ca.crt"
 check "node key is 0600" test "$(stat -c %a "$WORK/nodes/node-a/node.key")" = 600
 
 # identity lands in CN and the spiffe:// SAN URI
-check "CN carries node-id" bash -c "openssl x509 -in '$WORK/nodes/node-a/node.crt' -noout -subject | grep -q 'CN = node-a'"
+subject=$(openssl x509 -in "$WORK/nodes/node-a/node.crt" -noout -subject -nameopt RFC2253)
+check "CN carries node-id" grep -Eq '(^|,)CN=node-a(,|$)' <<<"${subject#subject=}"
 check "SAN URI carries node-id" bash -c "openssl x509 -in '$WORK/nodes/node-a/node.crt' -noout -ext subjectAltName | grep -q 'URI:spiffe://lab.hikablue/node/node-a'"
 
 # rotation: re-issuing same node-id produces a new serial, still verifiable

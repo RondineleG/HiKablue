@@ -52,7 +52,7 @@ public sealed class NodeChannelServiceTests : IAsyncLifetime
             ["VpnControl:IpPoolCidr"] = "10.99.0.0/24",
             ["VpnControl:SessionTokenSecret"] = "0123456789abcdef0123456789abcdef"
         }).Build(),
-        NullLogger<SessionService>.Instance);
+        NullLogger<SessionService>.Instance, _streams);
 
     private static ActiveStream Stream(string epoch = "e1", string backend = "b1") =>
         new(epoch, backend, new NoopWriter(), new CancellationTokenSource());
@@ -788,7 +788,7 @@ public sealed class NodeChannelServiceTests : IAsyncLifetime
                 ["VpnControl:IpPoolCidr"] = "10.99.0.0/24",
                 ["VpnControl:SessionTokenSecret"] = "0123456789abcdef0123456789abcdef"
             }).Build(),
-            NullLogger<SessionService>.Instance);
+            NullLogger<SessionService>.Instance, _streams);
 
         var registerTask = NewService().OnRegisterAsync("edge-1",
             new NodeRegister { NodeId = "edge-1", BackendInstanceId = "b2" },

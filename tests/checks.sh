@@ -159,6 +159,8 @@ if [ "$run_lab" -eq 1 ]; then
         tests/lab/session-e2e.sh --expire-restart
     run_step "lab integration: milestone 5 same-session rekey and route rollback" \
         tests/lab/session-e2e.sh --engine-restart
+    run_step "lab integration: milestone 5 same-session recovery after database restore" \
+        tests/lab/session-e2e.sh --database-restore
     run_step "lab integration: session resource ownership regressions (sudo)" \
         sudo tests/lab/session-e2e-safety.test.sh
 else
