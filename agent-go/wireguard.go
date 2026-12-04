@@ -392,10 +392,21 @@ func (h *WireGuardHandler) SyncState(ctx context.Context, p *edgev1.SyncState) e
 }
 
 func (h *WireGuardHandler) EngineHealthy() bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	owned, err := h.ownsInterface(context.Background())
+	return err == nil && owned
+}
+
+// BackendChanged reports a missing or replaced interface after a successful probe.
+func (h *WireGuardHandler) BackendChanged(ctx context.Context) bool {
+	owned, err := h.ownsInterface(ctx)
+	return err == nil && !owned
+}
+
+func (h *WireGuardHandler) ownsInterface(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer cancel()
 	alias, err := h.linkAlias(ctx)
-	return err == nil && alias != nil && *alias == wireGuardLinkAlias(h.identity)
+	return alias != nil && *alias == wireGuardLinkAlias(h.identity), err
 }
 
 func (h *WireGuardHandler) RunExpiryLoop(ctx context.Context, interval time.Duration) {

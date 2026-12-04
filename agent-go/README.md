@@ -27,5 +27,7 @@ For the WireGuard lab, use `-serve` with `-wireguard-interface`,
 `-wireguard-private-key`, `-wireguard-cidr` and `-wireguard-endpoint`.
 Use an owner-only file for the local node key and a private `-state-dir`.
 The agent creates and owns the interface. The lab uses `-wireguard-netns`
-to put it in the exit namespace. Reproduce provisioning, connectivity and
+to put it in the exit namespace. A failed ownership probe reports degraded
+health. A successful probe that finds the interface missing or replaced
+triggers a supervised restart. Reproduce provisioning, connectivity and
 revocation with [the WireGuard session lab](../tests/lab/session-e2e.md).

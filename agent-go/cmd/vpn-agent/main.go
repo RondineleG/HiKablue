@@ -149,7 +149,7 @@ func runWithContext(parent context.Context, args []string, stdout, stderr io.Wri
 				case <-ctx.Done():
 					return false
 				case <-ticker.C:
-					if !wg.EngineHealthy() {
+					if wg.BackendChanged(ctx) {
 						return ctx.Err() == nil
 					}
 				}

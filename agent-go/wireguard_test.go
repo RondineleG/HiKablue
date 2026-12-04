@@ -122,6 +122,37 @@ func TestWireGuardOwnershipSurvivesAgentRestart(t *testing.T) {
 	}
 }
 
+func TestWireGuardBackendChangeRequiresAConfirmedProbe(t *testing.T) {
+	ctx := context.Background()
+	device := &wireGuardTestDevice{}
+	handler, err := startWireGuard(ctx, wgTestConfig(t), device.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = handler.Close() })
+
+	handler.command = func(context.Context, string, ...string) ([]byte, error) {
+		return nil, context.DeadlineExceeded
+	}
+	if handler.EngineHealthy() || handler.BackendChanged(ctx) {
+		t.Fatal("a timed-out probe must report unhealthy without restarting the backend")
+	}
+	handler.command = device.run
+	if !handler.EngineHealthy() || handler.BackendChanged(ctx) {
+		t.Fatal("the backend should recover after a successful ownership probe")
+	}
+	owner := device.alias
+	device.alias = "replacement"
+	if handler.EngineHealthy() || !handler.BackendChanged(ctx) {
+		t.Fatal("the agent must stop after detecting a replacement")
+	}
+	device.alias = owner
+	device.present = false
+	if handler.EngineHealthy() || !handler.BackendChanged(ctx) {
+		t.Fatal("the agent must stop after detecting a missing interface")
+	}
+}
+
 func TestWireGuardStartupRejectsBadConfigurationAndCleansPartialStart(t *testing.T) {
 	ctx := context.Background()
 	cfg := wgTestConfig(t)
