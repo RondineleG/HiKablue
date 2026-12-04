@@ -19,9 +19,18 @@ case "$profile" in
         : "${WIREGUARD_INTERFACE:?set WIREGUARD_INTERFACE in /etc/hikablue/agent.env}"
         : "${WIREGUARD_CIDR:?set WIREGUARD_CIDR in /etc/hikablue/agent.env}"
         : "${WIREGUARD_ENDPOINT:?set WIREGUARD_ENDPOINT in /etc/hikablue/agent.env}"
+        : "${RUNTIME_DIRECTORY:?WireGuard runtime directory is unavailable}"
+        umask 077
+        # systemd may expose its decrypted input as a group-readable
+        # credential. Stage the key in the service-owned runtime directory.
+        temporary_key=$(mktemp "$RUNTIME_DIRECTORY/wireguard-key.XXXXXX")
+        trap 'rm -f -- "$temporary_key"' EXIT
+        install -m 0600 "$CREDENTIALS_DIRECTORY/wireguard.key" "$temporary_key"
+        mv -T -- "$temporary_key" "$RUNTIME_DIRECTORY/wireguard.key"
+        trap - EXIT
         set -- -wireguard-interface "$WIREGUARD_INTERFACE" -wireguard-cidr "$WIREGUARD_CIDR" \
             -wireguard-endpoint "$WIREGUARD_ENDPOINT" \
-            -wireguard-private-key "$CREDENTIALS_DIRECTORY/wireguard.key"
+            -wireguard-private-key "$RUNTIME_DIRECTORY/wireguard.key"
         if [ -n "${WIREGUARD_EGRESS:-}" ]; then
             set -- "$@" -wireguard-egress "$WIREGUARD_EGRESS"
         fi

@@ -170,6 +170,7 @@ verify_release() {
         ip -4 -o address show dev hk-vm-wg | grep -Fq '10.80.1.1/24'
         wg show hk-vm-wg listen-port | grep -Fxq 51820
         systemctl show -P CapabilityBoundingSet hikablue-wireguard.service | grep -Fxq cap_net_admin
+        [ "$(stat -c '%a %U' /run/hikablue-wireguard/wireguard.key)" = "600 hikablue-agent" ]
     else
         for socket in engine control; do
             [ "$(stat -c '%a %U %G' "/run/hikablue-engine/$socket.sock")" = "660 hikablue-engine hikablue-agent" ]
@@ -202,7 +203,8 @@ verify_release() {
     echo "$action $version: services ready, admin list authorized, HTTP passed, session revoked"
     systemctl stop "${units[@]}"
     if [ "$wireguard" -eq 1 ]; then
-        if ip link show dev hk-vm-wg >/dev/null 2>&1 ||
+        if [ -e /run/hikablue-wireguard/wireguard.key ] ||
+            ip link show dev hk-vm-wg >/dev/null 2>&1 ||
             nft list tables | grep -F 'table ip hk_wg_'; then
             echo "WireGuard interface or its firewall survived shutdown" >&2
             return 1
