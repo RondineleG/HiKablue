@@ -83,6 +83,10 @@ handshake and retrieved the expected HTTP body. Revoking A removed its
 peer and tunnel while B kept receiving responses. Stopping the agent
 removed its owned interface.
 
+Reconnecting the control stream triggered a snapshot that would remove a
+synthetic peer. The deletion guard kept the peer until an administrator
+authorized that snapshot by its backend instance, revision, and digest.
+
 If the control plane reports `active` but HTTP fails, check the endpoint
 route and the timestamp from `wg show` first. A successful handshake
 without an HTTP response calls for checking the service route and return

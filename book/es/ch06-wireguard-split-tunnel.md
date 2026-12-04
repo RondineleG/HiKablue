@@ -83,6 +83,11 @@ completaron el acuerdo de claves y recibieron la respuesta HTTP esperada.
 Al revocar A se eliminaron su par y su túnel mientras B siguió recibiendo
 respuestas. Al detener el agente se eliminó su interfaz.
 
+Al reconectar el canal de control, se generó una instantánea que
+eliminaría un par de prueba. La protección conservó el par hasta que un
+administrador autorizó esa instantánea por su instancia del backend,
+revisión y hash.
+
 Si el plano de control muestra `active` y falla HTTP, comprueba la ruta al
 endpoint y la hora del último acuerdo mediante `wg show`. Si el acuerdo
 funciona, revisa la ruta al servicio y el camino de retorno. Un error de

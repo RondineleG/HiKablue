@@ -1,9 +1,7 @@
-# Milestone 4 and 5 session laboratory
+# End-to-end session laboratory
 
-`session-e2e.sh` is the reproducible end-to-end acceptance laboratory for
-milestone 4 session behavior and milestone 5 backend-restart recovery. It uses
-only test traffic inside Linux network namespaces created by the script and
-removes those namespaces when it exits.
+`session-e2e.sh` verifies milestones 4 through 6 with test traffic inside
+Linux network namespaces. The script removes its namespaces when it exits.
 
 ## Topology
 
@@ -47,7 +45,11 @@ The WireGuard agent creates a dedicated interface in the exit namespace.
 Each client routes only `10.80.1.100/32` through its interface and keeps
 the UDP endpoint on its original route. The test checks two handshakes,
 bidirectional counters, no default route, no lab key material in PostgreSQL,
-and peer removal before lease release.
+and peer removal before lease release. After reconnecting the agent's
+control stream, it verifies that the deletion guard preserves a synthetic
+peer until an administrator authorizes the exact desired snapshot. The
+scenario checks that a request without the administrator token returns
+`401` and that the approved command removes the peer.
 
 The `--engine-restart` scenario runs client A's `vpn-cli` manager outside its
 network namespace so it can reach the loopback-bound control API. The manager
@@ -222,29 +224,16 @@ evidence, not validation of the current code.
 Exact counters vary because keepalives and continuous probe timing vary;
 the acceptance output lines are the stable result.
 
-## Current milestone-5 verification status
+## Debian 13 verification
 
-These are observations from the Windows development workstation for the
-current uncommitted changes. A test that cannot reach its required tool or
-environment is not a pass.
+The [milestone review](../../vpn-debian-specification.md#evidence-through-milestone-5)
+records Linux rekey and restore results, including HTTP after recovery at a
+lower key epoch. The native systemd [deployment check](../../deploy/debian/README.md)
+records install, upgrade, and rollback results.
 
-| Check | Current result |
-|---|---|
-| Rust formatting | `cargo fmt --all -- --check` — PASS |
-| Rust type-check/build | `cargo check --all-targets --locked` — BLOCKED before project compilation because the MSVC `link.exe` is missing |
-| C# credential configuration | `dotnet test ... --filter FullyQualifiedName~SystemdCredentialConfigurationTests` — PASS, 3 tests |
-| PostgreSQL-backed rekey test | `BackendRestartRekeysSessionsAfterConfirmedEmptyStateAndKeepsTheirLeases` — BLOCKED during Testcontainers initialization because Docker at `npipe://./pipe/docker_engine` is unavailable |
-| Shell syntax | `bash -n` on changed deployment, lab, and quality-gate scripts — PASS |
-| Offline encrypted-credential script test | Started, then BLOCKED because Git Bash on NTFS could not apply the required owner-only directory modes |
-| Offline PostgreSQL backup/restore test | Started, then BLOCKED because Git Bash on NTFS did not report the expected POSIX-private directory mode |
-| Chapter parity | `bash tests/book/check-parity.sh` — PASS |
-| Linux restart lab | NOT RUN; WSL is not installed on this workstation |
-
-Compilation is therefore unverified for the Rust CLI, and neither packet
-forwarding nor application connectivity has been observed for the new
-same-session rekey flow. Reproduce it in the authorized isolated Linux lab
-with `tests/lab/session-e2e.sh --engine-restart`; do not direct test UDP at
-external or production endpoints.
+The Debian 13 `--wireguard` run verified two handshakes, bidirectional
+traffic and HTTP through the split routes, a snapshot blocked before
+approval, and confirmed revocation of A while B continued receiving HTTP.
 
 ## Contract notes and explicit deferrals
 
@@ -263,9 +252,7 @@ external or production endpoints.
 - Snapshots intentionally carry peer/key references, not raw keys, so a new
   backend instance cannot resurrect old epochs from `SyncState`. The
   milestone-5 recovery path applies an empty reset snapshot and then
-  explicitly provisions fresh keys for the existing API sessions. The
-  same-session client behavior is implemented but remains unverified until
-  the isolated Linux lab above passes.
+  explicitly provisions fresh keys for the existing API sessions.
 - The expire-restart scenario restarts only the Go agent while the Rust
   backend keeps running; backend restart recovery is covered separately by
   `--engine-restart`.
@@ -273,11 +260,8 @@ external or production endpoints.
   write + rename + directory fsync) inside a private `-state-dir` (default
   `/run/vpn/agent-state`, validated `0700` and writable before the channel
   starts). Deadlines already past at startup are enforced immediately.
-- The same-session rekey implementation has not yet been validated in the
-  Linux lab on this workstation. The new flow is not evidence that production
-  routing or traffic is supported.
-- The client CLI is for the isolated laboratory only; the older bootstrap
-  path remains for the milestone-4 scenarios.
+- The client CLI's TUN/UDP transport is for the isolated laboratory. The
+  older bootstrap path remains for the milestone-4 scenarios.
 - PostgreSQL backup/restore and encrypted credential scripts are operator
   tools; they do not issue certificates or generate source secrets.
 

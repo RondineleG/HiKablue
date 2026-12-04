@@ -207,6 +207,8 @@ are preserved rather than renumbered:
   one explicitly requested private IPv4 route and preserves the underlay route.
   `tests/lab/session-e2e.sh --wireguard` observed two handshakes, bidirectional
   traffic, HTTP, and revocation of one client while the other remained connected.
+  When the control stream reconnected, the deletion guard preserved a test
+  peer until an administrator authorized the exact snapshot.
   [Chapter 6](book/en/ch06-wireguard-split-tunnel.md)
 
 ### First implementation session

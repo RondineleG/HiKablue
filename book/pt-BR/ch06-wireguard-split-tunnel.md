@@ -81,6 +81,10 @@ acordo de chaves e receberam a resposta HTTP esperada. Revogar A removeu
 seu par e seu túnel enquanto B continuou recebendo respostas. Encerrar o
 agente removeu a interface que ele possuía.
 
+Reconectar o canal de controle gerou um snapshot que removeria um par de
+teste. A proteção preservou o par até um administrador autorizar aquele
+snapshot pela instância do backend, revisão e hash.
+
 Se o plano de controle mostra `active` mas o HTTP falha, confira a rota
 até o endpoint e o horário do último acordo com `wg show`. Se o acordo
 funcionar, confira a rota do serviço e o caminho de volta. Um erro de

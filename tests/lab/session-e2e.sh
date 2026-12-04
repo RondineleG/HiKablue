@@ -347,7 +347,10 @@ stop_agent() {
 }
 
 TARGET_PORT=$CTRL_PORT
-if [ "$MODE" != normal ] && [ "$MODE" != two-cli ] && [ "$MODE" != wireguard ]; then
+if [ "$MODE" = wireguard ]; then
+    start_proxy 0 "$RUN_DIR/proxy.log"
+    TARGET_PORT=$PROXY_PORT
+elif [ "$MODE" != normal ] && [ "$MODE" != two-cli ]; then
     start_proxy 900 "$RUN_DIR/proxy.log"
     TARGET_PORT=$PROXY_PORT
 fi
@@ -586,26 +589,38 @@ wireguard_guard_reconciled() {
 }
 
 verify_wireguard_override() {
-    local extra_ip=10.80.1.250 extra_key command_id path preview approval status
+    local extra_ip=10.80.1.250 extra_key previous_revision old_proxy_pid command_id path preview approval status
     while [ "$extra_ip" = "$A_IP" ] || [ "$extra_ip" = "$B_IP" ]; do
         extra_ip="10.80.1.$(( ${extra_ip##*.} + 1 ))"
     done
     extra_key=$(wg genkey | wg pubkey)
     lab_as_root ip netns exec "$NS_EXIT" wg set hkwg0 peer "$extra_key" allowed-ips "$extra_ip/32"
 
-    # Reconnect the control stream while retaining the same kernel state.
+    # Reconnect only the control stream while retaining the same kernel state.
     # The desired snapshot omits the test peer, so removing one of three
     # peers requires an explicit operator approval.
-    kill_user_pid "$CTRL_PID"
-    wait "$CTRL_PID" || true
-    start_control "$RUN_DIR/control-override.log"
+    previous_revision=$(psql_lab "select desired_revision from nodes where node_id='exit-node'")
+    old_proxy_pid=$PROXY_PID
+    stop_proxy
+    wait "$old_proxy_pid" || true
+    start_proxy 0 "$RUN_DIR/proxy-override.log"
     local _
-    for _ in $(seq 100); do
-        command_id=$(psql_lab "select command_id from outbox where command_type='SyncState' and attempts > 0 and status in ('pending','sent') order by revision desc limit 1")
+    for _ in $(seq 200); do
+        # A retry proves the first attempt returned an error while the stream was active.
+        command_id=$(psql_lab "
+            select command_id from outbox
+            where node_id='exit-node' and command_type='SyncState'
+              and revision > $previous_revision
+              and ((status='pending' and attempts > 0) or (status='sent' and attempts > 1))
+            order by revision desc limit 1")
         [ -n "$command_id" ] && break
         sleep 0.1
     done
-    [ -n "$command_id" ] || fail "no guarded snapshot reached the WireGuard agent"
+    [ -n "$command_id" ] || {
+        psql_lab "select revision, status, attempts from outbox where node_id='exit-node' and command_type='SyncState'" >&2
+        tail -n 20 "$AGENT_LOG" >&2
+        fail "no guarded snapshot was retried by the WireGuard agent"
+    }
     path="$CTRL_URL/v1/nodes/exit-node/snapshots/$command_id"
     preview=$(api -H "X-Admin-Token: $ADMIN_TOKEN" "$path") || fail "snapshot inspection failed"
     [ "$(jq -r '.peers | length' <<<"$preview")" = 2 ] || fail "snapshot does not describe the desired sessions"
