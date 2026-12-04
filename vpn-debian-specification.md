@@ -256,10 +256,13 @@ requires administrator authorization, the snapshot override is audited,
 and the session lab includes `--two-cli` and `--wireguard` scenarios with
 two independently managed `vpn-cli` clients.
 
-The split-tunnel evidence comes from independent Linux network namespaces.
-Repeat the scenario on separate Debian hosts for host-to-host deployment
-acceptance. DNS, IPv6 policy, NAT, MSS clamping, and default-route
-behavior need separate acceptance evidence for the full-tunnel profile.
+The split tunnel passed in independent Linux network namespaces and across
+two kernels, with the node on a Debian 13 host and the client in a Debian 13
+QEMU VM on an isolated Ethernet link. The second test verified a handshake,
+split routing, bidirectional HTTP traffic, confirmed revocation, lease
+release, and interface cleanup. DNS, IPv6 policy, NAT, MSS clamping, and
+default-route behavior need separate acceptance evidence for the full-tunnel
+profile.
 
 ## References
 

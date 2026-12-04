@@ -87,6 +87,11 @@ Reconnecting the control stream triggered a snapshot that would remove a
 synthetic peer. The deletion guard kept the peer until an administrator
 authorized that snapshot by its backend instance, revision, and digest.
 
+A Debian 13 VM also reached a WireGuard node on a Debian 13 host through
+an isolated network. The client checked the split route, handshake,
+bidirectional traffic, and HTTP. Revocation released the lease and each
+side removed its interface on exit.
+
 If the control plane reports `active` but HTTP fails, check the endpoint
 route and the timestamp from `wg show` first. A successful handshake
 without an HTTP response calls for checking the service route and return

@@ -85,6 +85,11 @@ Reconectar o canal de controle gerou um snapshot que removeria um par de
 teste. A proteção preservou o par até um administrador autorizar aquele
 snapshot pela instância do backend, revisão e hash.
 
+Uma VM Debian 13 também se conectou a um nó WireGuard em um host Debian 13
+por uma rede isolada. O cliente conferiu a rota dividida, o acordo de
+chaves, o tráfego bidirecional e o HTTP. A revogação liberou a concessão
+de IP e cada lado removeu sua interface ao encerrar.
+
 Se o plano de controle mostra `active` mas o HTTP falha, confira a rota
 até o endpoint e o horário do último acordo com `wg show`. Se o acordo
 funcionar, confira a rota do serviço e o caminho de volta. Um erro de

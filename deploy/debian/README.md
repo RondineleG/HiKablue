@@ -353,8 +353,9 @@ their authorized client flow; stale keys cannot authenticate packets.
 
 ## Explicit limits
 
-- NAT, MSS clamping, DNS, full tunneling, and production routing remain
-  deferred to the full-tunnel/WireGuard phases.
+- NAT, MSS clamping, DNS, full tunneling, and production routing require
+  their own acceptance checks. The IPv4 split-tunnel exercise uses the
+  dedicated WireGuard configuration in [Chapter 6](../../book/en/ch06-wireguard-split-tunnel.md).
 - The custom UDP engine remains lab-only; do not use these units for real
   traffic.
 - The installer does not manage PostgreSQL, issue certificates, or generate

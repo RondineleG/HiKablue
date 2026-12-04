@@ -88,6 +88,11 @@ eliminaría un par de prueba. La protección conservó el par hasta que un
 administrador autorizó esa instantánea por su instancia del backend,
 revisión y hash.
 
+Una máquina virtual Debian 13 también llegó a un nodo WireGuard en un host
+Debian 13 mediante una red aislada. El cliente comprobó la ruta dividida, el
+acuerdo de claves, el tráfico bidireccional y HTTP. La revocación liberó la
+concesión y cada lado eliminó su interfaz al salir.
+
 Si el plano de control muestra `active` y falla HTTP, comprueba la ruta al
 endpoint y la hora del último acuerdo mediante `wg show`. Si el acuerdo
 funciona, revisa la ruta al servicio y el camino de retorno. Un error de
