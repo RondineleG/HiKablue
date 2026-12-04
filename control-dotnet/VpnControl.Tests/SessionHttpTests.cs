@@ -242,6 +242,50 @@ public sealed class SessionHttpTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task OperationsDashboardIsOptInAndSessionInventoryRequiresAdmin()
+    {
+        using var disabled = await _client.GetAsync("/operations");
+        Assert.Equal(HttpStatusCode.NotFound, disabled.StatusCode);
+        using var disabledInventory = await _client.SendAsync(Req(HttpMethod.Get, "/v1/admin/sessions", admin: true));
+        Assert.Equal(HttpStatusCode.NotFound, disabledInventory.StatusCode);
+
+        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration(config =>
+            config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["VpnControl:OperationsDashboardEnabled"] = "true"
+            })));
+        using var client = factory.CreateClient();
+        foreach (var path in new[] { "/operations", "/operations/dashboard.css", "/operations/dashboard.js" })
+        {
+            using var asset = await client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, asset.StatusCode);
+            Assert.True(asset.Headers.CacheControl?.NoStore);
+            Assert.Contains("frame-ancestors 'none'", asset.Headers.GetValues("Content-Security-Policy").Single());
+            Assert.NotEmpty(await asset.Content.ReadAsStringAsync());
+        }
+
+        using var created = await _client.SendAsync(Req(HttpMethod.Post, "/v1/sessions", body: new { }));
+        using var creation = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        var session = creation.RootElement.GetProperty("data");
+        using var unauthenticated = await client.GetAsync("/v1/admin/sessions");
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+        using var authorized = await client.SendAsync(Req(HttpMethod.Get, "/v1/admin/sessions", admin: true));
+        Assert.Equal(HttpStatusCode.OK, authorized.StatusCode);
+        Assert.True(authorized.Headers.CacheControl?.NoStore);
+        var json = await authorized.Content.ReadAsStringAsync();
+        using var inventory = JsonDocument.Parse(json);
+        Assert.False(inventory.RootElement.GetProperty("truncated").GetBoolean());
+        var row = Assert.Single(inventory.RootElement.GetProperty("sessions").EnumerateArray());
+        Assert.Equal(session.GetProperty("sessionId").GetGuid(), row.GetProperty("sessionId").GetGuid());
+        Assert.Equal("pending", row.GetProperty("status").GetString());
+        Assert.Equal("edge-1", row.GetProperty("nodeId").GetString());
+        Assert.Equal(new[] { "expiresAt", "nodeId", "sessionId", "status", "transport", "virtualIp" },
+            row.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+        using var revoke = await client.SendAsync(Req(HttpMethod.Delete, session.GetProperty("statusUrl").GetString()!, admin: true));
+        Assert.Equal(HttpStatusCode.Accepted, revoke.StatusCode);
+    }
+
+    [Fact]
     public async Task SnapshotOverrideRequiresAdminAndBindsThePersistedAuthorization()
     {
         const string nodeId = "edge-override";

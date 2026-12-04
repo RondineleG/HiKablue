@@ -181,23 +181,10 @@ public sealed class SessionService(
         }
         var hash = HashRequest(subject, request);
 
-        if (idempotencyKey is not null)
+        var replay = await ReplaySessionAsync(idempotencyKey, hash, cancellationToken);
+        if (replay is not null)
         {
-            var replay = await SessionSnapshots(db.Sessions.Where(s => s.IdempotencyKey == idempotencyKey))
-                .FirstOrDefaultAsync(cancellationToken);
-            if (replay is not null)
-            {
-                if (replay.Session.RequestHash != hash)
-                {
-                    return RequestResult<SessionView>.WithError(
-                        "idempotency key was already used with a different payload",
-                        EResultStatus.EntityAlreadyExists);
-                }
-                var replayToken = await IssueSessionTokenAsync(replay.Session, cancellationToken);
-                return replayToken is null
-                    ? RequestResult<SessionView>.WithError("session token secret is not configured", EResultStatus.HasError)
-                    : StatusResult(replay, replayToken, "idempotent replay");
-            }
+            return replay;
         }
 
         var nodePools = NodeAddressPools.Read(config);
@@ -226,12 +213,35 @@ public sealed class SessionService(
         }
         SessionRow? created = null;
         string? exhaustedReason = null;
+        var quota = ReadSessionQuota(config);
 
         for (var attempt = 0; attempt < MaxAttempts && created is null; attempt++)
         {
             await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
             try
             {
+                if (quota > 0)
+                {
+                    // Different nodes can allocate for the same owner. Lock
+                    // the owner first, then take the normal node lock.
+                    await db.Database.ExecuteSqlAsync(
+                        $"SELECT pg_advisory_xact_lock(hashtextextended({subject}, 8191917))",
+                        cancellationToken);
+                    replay = await ReplaySessionAsync(idempotencyKey, hash, cancellationToken);
+                    if (replay is not null)
+                    {
+                        await tx.CommitAsync(cancellationToken);
+                        return replay;
+                    }
+                    var used = await db.Sessions.CountAsync(session => session.OwnerSubject == subject &&
+                        (session.Status == SessionStatus.Pending || session.Status == SessionStatus.Active ||
+                         session.Status == SessionStatus.Revoking), cancellationToken);
+                    if (used >= quota)
+                    {
+                        return RequestResult<SessionView>.WithError("concurrent session quota exceeded",
+                            EResultStatus.TooManyRequests);
+                    }
+                }
                 await EnsureNodeLockedAsync(node.NodeId, node, cancellationToken);
                 var registered = await db.Nodes.AsNoTracking().SingleAsync(n => n.NodeId == node.NodeId, cancellationToken);
                 if (wireGuard != (registered.WireGuardPublicKey is not null) ||
@@ -348,20 +358,10 @@ public sealed class SessionService(
         {
             // A concurrent request may have committed this key between our
             // replay check and the insert: re-read instead of reporting 503.
-            var replay = await SessionSnapshots(db.Sessions.Where(s => s.IdempotencyKey == idempotencyKey))
-                .FirstOrDefaultAsync(cancellationToken);
+            replay = await ReplaySessionAsync(idempotencyKey, hash, cancellationToken);
             if (replay is not null)
             {
-                if (replay.Session.RequestHash != hash)
-                {
-                    return RequestResult<SessionView>.WithError(
-                        "idempotency key was already used with a different payload",
-                        EResultStatus.EntityAlreadyExists);
-                }
-                var replayToken = await IssueSessionTokenAsync(replay.Session, cancellationToken);
-                return replayToken is null
-                    ? RequestResult<SessionView>.WithError("session token secret is not configured", EResultStatus.HasError)
-                    : StatusResult(replay, replayToken, "idempotent replay");
+                return replay;
             }
         }
 
@@ -453,6 +453,41 @@ public sealed class SessionService(
         await db.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
         return RequestResult<SessionView>.Success(ToView(row), "revocation pending");
+    }
+
+    internal static int ReadSessionQuota(IConfiguration config)
+    {
+        var value = config["VpnControl:MaxConcurrentSessionsPerOwner"];
+        if (value is null)
+        {
+            return 0;
+        }
+        return int.TryParse(value, out var quota) && quota is >= 0 and <= 1024
+            ? quota
+            : throw new InvalidOperationException("MaxConcurrentSessionsPerOwner must be between 0 and 1024.");
+    }
+
+    private async Task<RequestResult<SessionView>?> ReplaySessionAsync(string? key, string hash, CancellationToken ct)
+    {
+        if (key is null)
+        {
+            return null;
+        }
+        var replay = await SessionSnapshots(db.Sessions.Where(s => s.IdempotencyKey == key))
+            .FirstOrDefaultAsync(ct);
+        if (replay is null)
+        {
+            return null;
+        }
+        if (replay.Session.RequestHash != hash)
+        {
+            return RequestResult<SessionView>.WithError(
+                "idempotency key was already used with a different payload", EResultStatus.EntityAlreadyExists);
+        }
+        var replayToken = await IssueSessionTokenAsync(replay.Session, ct);
+        return replayToken is null
+            ? RequestResult<SessionView>.WithError("session token secret is not configured", EResultStatus.HasError)
+            : StatusResult(replay, replayToken, "idempotent replay");
     }
 
     private async Task<Entities.Node?> PickNodeAsync(string? requested, bool wireGuard,

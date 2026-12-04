@@ -31,6 +31,7 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status409Conflict)
             .Produces(StatusCodes.Status422UnprocessableEntity)
+            .Produces(StatusCodes.Status429TooManyRequests)
             .Produces(StatusCodes.Status503ServiceUnavailable);
         app.MapGet(RouteById, GetAsync)
             .WithName("GetSessionV1")

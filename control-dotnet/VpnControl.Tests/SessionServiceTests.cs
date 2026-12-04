@@ -43,19 +43,45 @@ public sealed class SessionServiceTests : IAsyncLifetime
 
     private SessionService NewService(DbContextOptions<ControlDbContext>? options = null,
         string poolCidr = "10.99.0.0/24",
-        string sessionTokenSecret = "0123456789abcdef0123456789abcdef") => new(
+        string sessionTokenSecret = "0123456789abcdef0123456789abcdef",
+        string quota = "0") => new(
         new ControlDbContext(options ?? _options),
         new NodeService(_registry),
         new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?>
             {
                 ["VpnControl:IpPoolCidr"] = poolCidr,
-                ["VpnControl:SessionTokenSecret"] = sessionTokenSecret
+                ["VpnControl:SessionTokenSecret"] = sessionTokenSecret,
+                ["VpnControl:MaxConcurrentSessionsPerOwner"] = quota
             }).Build(),
         NullLogger<SessionService>.Instance, _streams);
 
     private void BeatNode(string nodeId = "node-a", bool healthy = true) =>
         _registry.Record(new Heartbeat(nodeId, healthy, null));
+
+    [Fact]
+    public async Task OwnerQuotaSerializesAcrossNodesAndPreservesReplay()
+    {
+        BeatNode();
+        BeatNode("node-b");
+        var firstRequest = new CreateSessionRequest(NodeId: "node-a");
+        var secondRequest = new CreateSessionRequest(NodeId: "node-b");
+        var results = await Task.WhenAll(
+            NewService(quota: "1").CreateSessionAsync(firstRequest, "alice", "alpha"),
+            NewService(quota: "1").CreateSessionAsync(secondRequest, "alice", "bravo"));
+        var winner = Array.FindIndex(results, result => result.IsSuccess);
+        Assert.True(winner >= 0);
+        Assert.Equal(EResultStatus.TooManyRequests, results[1 - winner].Status);
+        var original = results[winner].Data!;
+        var replay = await NewService(quota: "1").CreateSessionAsync(
+            winner == 0 ? firstRequest : secondRequest, "alice", winner == 0 ? "alpha" : "bravo");
+        Assert.Equal(original.SessionId, replay.Data!.SessionId);
+        Assert.True((await NewService(quota: "1").CreateSessionAsync(firstRequest, "bob", null)).IsSuccess);
+        var revoked = await NewService(quota: "1").RevokeSessionAsync(original.SessionId, "alice", true);
+        Assert.Equal("revoking", revoked.Data!.Status);
+        var stillHeld = await NewService(quota: "1").CreateSessionAsync(secondRequest, "alice", null);
+        Assert.Equal(EResultStatus.TooManyRequests, stillHeld.Status);
+    }
 
     [Fact]
     public async Task CreateSessionReservesIpAndWritesProvisionCommandInOneTransaction()
