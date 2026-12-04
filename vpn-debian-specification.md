@@ -284,6 +284,22 @@ the intended networks requires approval and addresses for those networks.
 | Authenticated ownership and per-node pools | [User identity](control-dotnet/VpnControl/Security/SessionIdentity.cs), [node address pools](control-dotnet/VpnControl/Services/NodeAddressPools.cs) | The [HTTP test](control-dotnet/VpnControl.Tests/SessionHttpTests.cs) exercises discovery, signed access tokens, and leases on two nodes |
 | Deployment network | [Target-network procedure](deploy/debian/README.md#wireguard-target-network-acceptance) | Awaiting validation on the authorized target network |
 
+### Managed client and post-MVP operations
+
+[Chapter 8](book/en/ch08-managed-client-operations.md) documents the
+client and operator workflows. The [Debian runbook](deploy/debian/README.md#managed-wireguard-client)
+provides configuration and reproduction commands.
+
+| Requirement | Implementation | Verification |
+|---|---|---|
+| Browser-assisted CLI login and refresh | [OAuth device flow and credential store](engine-rust/src/bin/vpn_cli/oauth.rs) | Loopback issuer exercises login, refresh-token rotation, expired credentials, HTTP 401 replay, and the unchanged session capability |
+| Restart and revoke the prior grant | [Client unit](deploy/debian/systemd/hikablue-client.service) and [session manager](engine-rust/src/bin/vpn-cli.rs) | Rust test replays interrupted creation and waits for release. The [Debian VM procedure](tests/deploy/systemd-upgrade.test.sh) kills the actual unit's process and checks restart, release, HTTP, and shutdown |
+| Operations inventory and owner quota | [Dashboard endpoint](control-dotnet/VpnControl/Endpoints/V1/Admin/OperationsEndpoint.cs) and [session allocator](control-dotnet/VpnControl/Services/SessionService.cs) | [HTTP authorization test](control-dotnet/VpnControl.Tests/SessionHttpTests.cs) and [cross-node quota test](control-dotnet/VpnControl.Tests/SessionServiceTests.cs) |
+| Roaming and performance | [Client peer configuration](engine-rust/src/bin/vpn_cli/wireguard.rs) | [Full-tunnel lab](tests/lab/wireguard-full.sh) changes the client's IPv4 underlay and verifies the session, address, DNS, HTTP recovery time, and bidirectional TCP receiver rates |
+| Scheduled logical backup | [Backup unit and timer](deploy/debian/systemd/hikablue-backup.timer) | The Debian VM procedure accelerates the calendar, restores the produced archive, and verifies a marker row |
+| Physical streaming standby | [Standby bootstrap](deploy/debian/bootstrap-postgres-replica.sh) | [PostgreSQL TLS lab](tests/deploy/postgres-replica.lab.sh) rejects a wrong TLS hostname and verifies a write after the base backup on the standby |
+| Operator-issued TLS certificates | [CSR signer](deploy/debian/issue-certificates.sh) | [Certificate tests](tests/deploy/operator-certificates.test.sh) and the Debian VM procedure exercise signing, identity, renewal, and the node's mTLS registration |
+
 ## References
 
 - [Linux kernel TUN/TAP documentation](https://kernel.org/doc/html/latest/networking/tuntap.html)

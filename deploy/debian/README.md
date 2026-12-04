@@ -16,9 +16,12 @@ provision credentials and explicitly select which service to start.
   atomically switches `/opt/hikablue/current` back to that release.
 - `backup-postgres.sh` / `restore-postgres.sh` — create and transactionally
   restore private, checksummed PostgreSQL custom-format backups.
+- `bootstrap-postgres-replica.sh` — seed a verified physical standby over TLS.
+- `issue-certificates.sh` — sign an approved node or server certificate request.
 - `provision-credentials.sh` — encrypts operator-issued credentials with
   `systemd-creds`, rotates versioned credential sets, and rolls them back.
-- `systemd/` — service units for the engine, node agent, and control plane.
+- `systemd/` includes units for the engine, node agent, control plane,
+  managed client, and scheduled database backup.
 - `config/` — secret-free samples. Copy them once, then edit the root-owned
   live files outside git.
 - `lab-node-setup.sh` / `lab-node-cleanup.sh` — the older milestone-2 lab
@@ -420,6 +423,181 @@ connecting.
    normally. Compare the final routes, resolver, and owned firewall
    objects with the baseline.
 
+## Managed WireGuard client
+
+Install the release on the client host and configure `/etc/hikablue/client.env`
+using [the sample](config/client.env.sample). Match the WireGuard endpoint to
+the registered node. Select `WIREGUARD_ROUTE` for split tunneling, or remove it
+and configure `WIREGUARD_DNS` and `WIREGUARD_PROBE` for full tunneling. The full
+profile uses `systemd-resolved` with its local stub. The WireGuard keepalive
+defaults to 25 seconds. Set `WIREGUARD_KEEPALIVE_SECONDS=0` to disable it.
+
+Register a public OAuth client with device authorization and refresh support.
+The issuer must provide OIDC discovery, issue access tokens for the API's
+configured audience and scope, and issue a refresh token to the device flow.
+The audience is configured at the identity provider for that client. Have the
+operator sign in using a browser and keep the resulting credentials owned by the
+account running `vpn-cli`. The packaged system service runs as root.
+
+```bash
+sudo install -d -m 0700 /var/lib/hikablue-client
+sudo /opt/hikablue/current/bin/vpn-cli login \
+  --issuer https://identity.example.test --client-id hikablue-cli \
+  --scope 'vpn.sessions offline_access' --control-url https://control.example.test \
+  --oidc-token-file /var/lib/hikablue-client/oauth.json
+sudo systemctl enable --now hikablue-client.service
+sudo journalctl -u hikablue-client.service -f
+```
+
+For an issuer with a private CA, pass `--issuer-ca-cert` to the login command
+and set `ISSUER_CA_CERT` in `client.env`. Set `CA_CERT` separately for the
+control API. Keep the OAuth credential path in a private directory. The
+client refreshes the bearer before expiry and can repeat an API request with a
+new token after a 401. A rejected refresh grant requires a new device login.
+Use the same account so an existing session remains accessible to recovery.
+
+The state directory holds the client link ownership and the session request
+and capability. On failure, systemd restarts the client. It recovers owned
+network objects, revokes the old session, waits for the node to confirm removal,
+and requests a new session. An interrupted creation replays the saved request
+using the same idempotency key. An intentional service stop, operator revocation,
+or normal lease expiry ends the managed session. The OAuth expiration and the
+VPN lease lifetime are separate. Check `SESSION_TTL_SECONDS` if the service
+stopped at the expected lease deadline.
+
+WireGuard follows the host's IPv4 route to the configured exit address. An
+authenticated packet from the new underlay lets the exit learn the client's
+new endpoint. Both units can continue using the same public keys and lease.
+If roaming stalls, check the original `main` table path to the endpoint and
+control address, the exit peer's latest handshake, and the local firewall.
+
+## Operations dashboard and owner quota
+
+To enable the dashboard, set `VpnControl__OperationsDashboardEnabled=true`
+in `/etc/hikablue/control.env` and restart the control service. Open
+`/operations` over the same approved HTTPS origin used for the API. Enter the
+provisioned `admin-token`. The browser holds it in page memory and uses it to
+list node health, view the latest 100 live sessions, and request revocation.
+Dismiss the page to end its operator session. A `revoking` entry still counts
+as in use until the exit acknowledges removal.
+
+Set `VpnControl__MaxConcurrentSessionsPerOwner` to a value between `1` and
+`1024` to limit `pending`, `active`, and `revoking` sessions across all exit
+nodes for one authenticated owner. `0` disables the limit. A new request over
+the limit returns HTTP 429. The same idempotency key and payload still replay
+the original session result. If a revoked session still counts toward the
+limit, check agent connectivity and the pending removal ACK.
+
+## Schedule PostgreSQL backups
+
+Configure [backup.env](config/backup.env.sample) and place a PostgreSQL
+password file named `pgpass` in a private credential source directory. Give
+the backup database role the read access required by `pg_dump`. Use a verified
+TLS connection for a remote primary. The daily timer is scheduled at 03:00 UTC
+with up to 15 minutes of random delay and catches up after downtime.
+
+```bash
+sudo /opt/hikablue/current/bin/hikablue-provision-credentials \
+  --role backup --source-dir /root/hikablue-backup-credentials
+sudo systemctl enable --now hikablue-backup.timer
+systemctl list-timers hikablue-backup.timer
+sudo journalctl -u hikablue-backup.service
+```
+
+To run a backup on demand through the same unit, use
+`sudo systemctl start hikablue-backup.service`. A successful run publishes a
+unique private directory in `/var/lib/hikablue-backup`. Confirm the checksum
+and perform the restore procedure against a fresh isolated database. Check the
+unit journal for authentication errors or failed dumps, and manage retention
+and off-host copies according to the deployment's recovery policy.
+
+## Initialize a remote PostgreSQL standby
+
+Use the same PostgreSQL major version on both machines. On the primary, create
+a login role with `REPLICATION`, configure a dedicated `hostssl replication`
+`pg_hba.conf` entry for the replica's address with `scram-sha-256`, and allow
+two replication connections during the base backup. Configure PostgreSQL with a
+TLS certificate for the primary name used below. The optional named physical
+slot must already exist. Monitor slot lag and retained WAL to size storage.
+
+On the standby host, create an owner-only `pgpass` file with a line for the
+primary host, port, `replication`, role, and password. Run the command with the
+PostgreSQL service account. Select a new absolute data directory whose parent
+already exists and is writable by that account.
+
+```bash
+sudo -u postgres /opt/hikablue/current/bin/hikablue-bootstrap-postgres-replica \
+  --host primary.example.test --port 5432 --user hikablue_replica \
+  --ca-cert /etc/hikablue/database-ca.crt --passfile /var/lib/postgresql/replica.pgpass \
+  --data-dir /var/lib/postgresql/hikablue-standby --slot hikablue_standby
+```
+
+The helper verifies the primary's TLS identity and the backup manifest, then
+publishes a new standby directory. It supports PostgreSQL clusters with default
+tablespaces. It writes its own `postgresql.auto.conf` with a reference to the
+passfile. Before starting PostgreSQL, configure the standby's port, listen
+addresses, local TLS files, audit settings, and service according to that host's
+layout. The primary's ordinary configuration files inside `PGDATA` may be
+present in the clone. After startup, check `pg_is_in_recovery()` and confirm a
+known write reaches the standby. On the primary, compare `pg_stat_replication`
+with `pg_stat_ssl`. Plan retention, promotion, and failback separately.
+
+## Issue and rotate TLS certificates
+
+Create the private key and certificate signing request on the endpoint host
+and keep the private key there. Transport the CSR to the CA operator through
+the approved channel. For example, generate a new node CSR from a private
+credential source directory on the node host.
+
+```bash
+umask 077
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out node.key
+openssl req -new -key node.key -subj /CN=exit-node -out node.csr
+```
+
+On the issuer host, authorize the node ID against the inventory before signing.
+Use a preconfigured CA with an owner-only key. Replace the paths and names in
+these examples with the approved values.
+
+```bash
+hikablue-issue-certificates node --csr node.csr --node-id exit-node \
+  --ca-cert issuer.crt --ca-key issuer.key --days 90 --output node.crt
+hikablue-issue-certificates server --csr server.csr --dns control.example.test \
+  --ca-cert issuer.crt --ca-key issuer.key --days 90 --output server.crt
+```
+
+The node certificate gets `clientAuth` and the SPIFFE URI expected by the
+control plane. Server certificates get `serverAuth` and approved DNS or IP
+SANs. The signer ignores extensions supplied by the CSR. For an intermediate
+issuer, use `--trust-root` to verify the chain and supply the required
+intermediates at the TLS terminator. The packaged control and WireGuard units
+can use a directly configured trust anchor and certificates signed by it.
+Place the signed certificate beside its original private key and provision a
+new encrypted credential version. Reissue before expiry with the same node ID
+or server names, update the source directory, and restart the corresponding
+service. Verify node registration and an authenticated TLS request after rotation.
+
+## Reproduce managed operations
+
+```bash
+cargo test --manifest-path engine-rust/Cargo.toml --bin vpn-cli oauth::tests
+bash tests/deploy/operator-certificates.test.sh
+HIKABLUE_MIN_TCP_MBIT=5 HIKABLUE_MAX_ROAM_MS=15000 tests/lab/session-e2e.sh --wireguard-full
+```
+
+Run the network exercise in the isolated lab. It switches one client's
+underlay subnet and measures HTTP recovery with the same VPN session while the
+other client stays connected. It reports TCP receiver throughput in each
+direction. The defaults are lab targets. Set deployment targets using the
+capacity and recovery requirements of the intended networks.
+
+In a fresh isolated Debian VM with PostgreSQL and systemd, use
+`tests/deploy/systemd-upgrade.test.sh --managed-client RELEASE_V1 RELEASE_V2`
+with two releases that contain the managed units. For the PostgreSQL streaming
+check, run `bash tests/deploy/postgres-replica.lab.sh` as root in an isolated
+container or disposable VM with PostgreSQL and OpenSSL. The streaming check
+uses temporary databases and loopback TLS.
+
 ## Explicit limits
 
 - Acceptance for real traffic requires an authorized check in the target
@@ -427,6 +605,5 @@ connecting.
   firewall, and recovery paths.
 - The custom UDP engine remains lab-only; do not use these units for real
   traffic.
-- The installer does not manage PostgreSQL, issue certificates, or generate
-  plaintext source credentials. PostgreSQL backup/restore and encrypted
-  credential staging are explicit operator commands.
+- The operator configures PostgreSQL, authorizes certificate requests, selects
+  which units to enable, and provisions the encrypted credential sets.

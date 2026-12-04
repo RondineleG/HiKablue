@@ -52,7 +52,8 @@ Keep this table current: every milestone change set updates the status and links
 | 3 | Control plane — PostgreSQL, IPAM, session states, outbox and mTLS `NodeChannel` | **Components delivered** in [PR #11](https://github.com/RondineleG/HiKablue/pull/11), [PR #12](https://github.com/RondineleG/HiKablue/pull/12) and [PR #13](https://github.com/RondineleG/HiKablue/pull/13). M4 integrated them with the running Go agent and Rust engine. |
 | 4 | End-to-end session — encrypted Rust backend, peer lifecycle, local expiration and reconciliation | **Validated in the lab** — [PR #14](https://github.com/RondineleG/HiKablue/pull/14) added the protected dataplane and [PR #21](https://github.com/RondineleG/HiKablue/pull/21) integrated it. The [session lab](tests/lab/session-e2e.md) verifies two-client HTTP, loss of gRPC, expiry and lease release after confirmation. |
 | 5 | Debian deployment, restart recovery, backups and route rollback | **Recovery validated in the lab** — [PR #26](https://github.com/RondineleG/HiKablue/pull/26) delivered same-session recovery. [PR #27](https://github.com/RondineleG/HiKablue/pull/27) verified recovery after engine restart and database restore. [PR #29](https://github.com/RondineleG/HiKablue/pull/29) verifies install, upgrade, and rollback with systemd on Debian 13. |
-| 6 | WireGuard — agent backend + client configuration, split tunneling | **IPv4 split tunnel validated in the lab** — two independently managed clients provisioned sessions using local keys and reached the private HTTP service. One stayed connected when the other was revoked. [PR #29](https://github.com/RondineleG/HiKablue/pull/29) · [Chapter 6](book/en/ch06-wireguard-split-tunnel.md) |
+| 6 | WireGuard — agent backend and client configuration | **IPv4 split and full tunnels validated in the lab** — independent WireGuard clients reached the private HTTP service. The full profile adds restricted underlay paths, per-link DNS, NAT, and recovery. [PR #29](https://github.com/RondineleG/HiKablue/pull/29) · [PR #30](https://github.com/RondineleG/HiKablue/pull/30) · [Chapter 7](book/en/ch07-full-tunnel-operation.md) |
+| Post-MVP | Managed WireGuard clients and operations | Device login, bearer renewal, systemd client recovery, dashboard, owner quotas, roaming measurements, backup scheduling, TLS replication, and certificate issuance. [Chapter 8](book/en/ch08-managed-client-operations.md) |
 
 The M2 point-to-point test verifies virtual-IP ping. The M4/M5 lab adds IPv4
 forwarding and an isolated HTTP service through the exit node.
@@ -105,6 +106,7 @@ The living ebook ships in **English, Spanish, and Brazilian Portuguese**, update
 | 5 — Deployment and recovery | 5 | [read](book/en/ch05-deployment-recovery.md) | [leer](book/es/ch05-deployment-recovery.md) | [ler](book/pt-BR/ch05-deployment-recovery.md) |
 | 6 — WireGuard split tunnel | 6 | [read](book/en/ch06-wireguard-split-tunnel.md) | [leer](book/es/ch06-wireguard-split-tunnel.md) | [ler](book/pt-BR/ch06-wireguard-split-tunnel.md) |
 | 7 — WireGuard full tunnel and node operations | 6 | [read](book/en/ch07-full-tunnel-operation.md) | [leer](book/es/ch07-full-tunnel-operation.md) | [ler](book/pt-BR/ch07-full-tunnel-operation.md) |
+| 8 — Managed clients and operations | Post-MVP | [read](book/en/ch08-managed-client-operations.md) | [leer](book/es/ch08-managed-client-operations.md) | [ler](book/pt-BR/ch08-managed-client-operations.md) |
 
 ## Project documents
 

@@ -1,0 +1,103 @@
+<!-- chapter-id: ch08-managed-client-operations -->
+# Chapter 8 — Managed Clients and Operations
+
+[Chapter 7](ch07-full-tunnel-operation.md) establishes the IPv4 tunnel and its
+cleanup. This chapter follows a client's login, a supervised restart, a
+change of uplink, and the operator's work on the control plane and database.
+
+## Login and credentials
+
+In [the OAuth client](../../engine-rust/src/bin/vpn_cli/oauth.rs), `vpn-cli
+login` reads the issuer's HTTPS discovery document, checks the issuer name,
+and obtains a device code. The operator enters the displayed user code in a
+browser. The CLI polls the token endpoint at the issuer's pace and records the
+access token, expiration, and refresh token in an owner-only file. The cache
+is bound to the control API's origin. A lock coordinates simultaneous
+refreshes, and an atomic write saves the rotated token pair.
+
+The [session HTTP client](../../engine-rust/src/bin/vpn-cli.rs) uses the
+access token as a bearer and the session capability in a separate header. It
+refreshes the bearer before expiry and retries a 401 once with a replacement.
+The access token establishes the owner. The session capability identifies
+the particular grant. An expired refresh grant requires a new device login.
+Use the same identity for an existing session. The VPN lease has its own
+expiry and the managed service ends when the lease expires.
+
+## Supervision and roaming
+
+The [client unit](../../deploy/debian/systemd/hikablue-client.service) starts
+the packaged [wrapper](../../deploy/debian/service-scripts/hikablue-client-service)
+with a private state directory. The CLI records the idempotency key and
+original request before contacting the API. After creation, it records the
+session ID and capability. If a crash interrupts creation, the replacement
+process replays the request. It recovers its interface and routes, revokes the
+previous grant, waits for the removal ACK, and then requests a new grant.
+A clean stop or an administrator's revocation ends supervision for that grant.
+
+During ordinary roaming, the operating system selects a new underlay route to
+the same exit endpoint. WireGuard learns the client's new address from an
+authenticated packet while retaining the VPN session and virtual IP. See the
+[peer setup](../../engine-rust/src/bin/vpn_cli/wireguard.rs). A 25-second
+keepalive helps preserve NAT state, and a zero value disables it. If the
+route to the exit or control address disappears, check the host's main routing
+table before changing tunnel policy.
+
+## Control-plane operations
+
+The [dashboard](../../control-dotnet/VpnControl/Endpoints/V1/Admin/OperationsEndpoint.cs)
+is opt-in. Under `/operations`, the operator supplies the configured admin
+token. The browser keeps it in memory for the page's lifetime. The page lists
+node health and up to 100 of the newest live sessions, and it allows an
+operator to request revocation. The API omits owner subjects and credentials
+from the inventory.
+
+In the [session service](../../control-dotnet/VpnControl/Services/SessionService.cs),
+the optional owner quota serializes creation requests for the same owner even
+when they target different nodes. It counts pending, active, and revoking
+sessions. HTTP 429 indicates the quota is full. An idempotent replay still
+returns the original result. A lease becomes available after the node confirms
+removal.
+
+## Backups, replica, and certificates
+
+The [backup timer](../../deploy/debian/systemd/hikablue-backup.timer) runs daily
+at 03:00 UTC with a randomized delay and catches up after downtime. The backup
+unit uses an encrypted PostgreSQL passfile and publishes a private archive
+with a checksum manifest. Restore a sample into a fresh database to check
+that application data returns.
+
+The [replica helper](../../deploy/debian/bootstrap-postgres-replica.sh) verifies
+the primary's TLS identity and the base backup before publishing a standby
+directory. Start a same-major PostgreSQL service with host-specific settings,
+then confirm a write made after the backup arrives over the encrypted streaming
+connection. Choose the replica address and WAL retention policy before configuring
+the primary.
+
+The [issuer helper](../../deploy/debian/issue-certificates.sh) signs an approved
+CSR. The node profile binds `clientAuth` to the expected SPIFFE URI. The server
+profile binds `serverAuth` to the approved DNS or IP names. Keys stay where they
+were generated. Renew by signing a new CSR for the same identity and provisioning
+a new encrypted credential version. See the [Debian runbook](../../deploy/debian/README.md#issue-and-rotate-tls-certificates).
+
+## Exercises and evidence
+
+```bash
+cargo test --manifest-path engine-rust/Cargo.toml --bin vpn-cli oauth::tests
+bash tests/deploy/operator-certificates.test.sh
+HIKABLUE_MIN_TCP_MBIT=5 HIKABLUE_MAX_ROAM_MS=15000 tests/lab/session-e2e.sh --wireguard-full
+```
+
+The OAuth fixture renews a token after HTTP 401 and reuses the same session
+capability. The isolated WireGuard exercise switched IPv4 subnets, recovered
+HTTP in 86 ms, and measured 33.5 Mbit/s at each TCP receiver. The session, IP,
+and DNS policy survived. A PostgreSQL 16 container with loopback TLS received
+a write made after seeding the standby. The signing test verified the chain,
+approved names, and renewal under the same node identity.
+
+In the Debian 13 VM, the packaged client restarted after `SIGKILL`. The old
+lease was released, HTTP returned, and a normal stop cleaned up the new
+tunnel. The backup timer produced a private archive whose restore recovered a
+test row. Reproduce both checks using the
+[managed operations procedure](../../deploy/debian/README.md#reproduce-managed-operations).
+The network timings are laboratory measurements. Set the intended network's
+throughput, recovery, identity provider, and CA requirements before acceptance.
