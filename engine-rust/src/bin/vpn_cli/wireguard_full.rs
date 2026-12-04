@@ -49,6 +49,30 @@ impl Profile {
     }
 }
 
+fn resolver_routes(output: &[u8]) -> Result<Vec<String>> {
+    let status = std::str::from_utf8(output).context("read current DNS domains")?;
+    let mut routes = vec!["~.".to_owned()];
+    for domain in status
+        .lines()
+        .filter_map(|line| line.split_once(':').map(|(_, fields)| fields))
+        .flat_map(str::split_whitespace)
+    {
+        let domain = domain.trim_start_matches('~');
+        if domain != "."
+            && !domain.is_empty()
+            && !domain.starts_with('-')
+            && domain
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+        {
+            routes.push(format!("~{domain}"));
+        }
+    }
+    routes.sort_unstable();
+    routes.dedup();
+    Ok(routes)
+}
+
 // coverage: lab-only begin — touches kernel policy tables and per-link systemd
 // DNS. The isolated --wireguard-full scenario exercises these operations.
 #[derive(Deserialize)]
@@ -241,14 +265,22 @@ pub(super) fn install(ownership: &Ownership, alias: &str, profile: &Profile) -> 
             bail!("the full tunnel changed the underlay path to {address}");
         }
     }
-    for (operation, value) in [("dns", profile.dns.to_string()), ("domain", "~.".into())] {
-        run(
-            ownership
-                .command("resolvectl")
-                .args([operation, &ownership.name, &value]),
-            None,
-        )?;
-    }
+    // Copy the prior domain matches as routes on the tunnel. This covers
+    // lookup suffixes longer than ~. while the firewall blocks underlay DNS.
+    let domains = resolver_routes(&run(ownership.command("resolvectl").arg("domain"), None)?)?;
+    run(
+        ownership
+            .command("resolvectl")
+            .args(["dns", &ownership.name, &profile.dns.to_string()]),
+        None,
+    )?;
+    run(
+        ownership
+            .command("resolvectl")
+            .args(["domain", &ownership.name])
+            .args(domains),
+        None,
+    )?;
     Ok(())
 }
 
@@ -360,5 +392,15 @@ mod tests {
             rules.find("tcp dport 53 drop").unwrap()
                 < rules.find("oifname \"wg0\" accept").unwrap()
         );
+    }
+
+    #[test]
+    fn copies_specific_resolver_domains_as_tunnel_routes() {
+        let routes = resolver_routes(
+            b"Global: search.test\nLink 2 (eth0): ~private.test search.test\nLink 3 (tun0): ~.\n",
+        )
+        .unwrap();
+        assert_eq!(routes, ["~.", "~private.test", "~search.test"]);
+        assert!(resolver_routes(&[0xff]).is_err());
     }
 }

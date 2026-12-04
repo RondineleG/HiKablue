@@ -122,6 +122,8 @@ XML
     }
     full_client_namespace stub resolvectl dns "$A_PEER_IF" 192.168.50.1 ||
         fail "could not save a synthetic original DNS setting"
+    full_client_namespace stub resolvectl domain "$A_PEER_IF" '~hikablue.test' ||
+        fail "could not save an original specific DNS route"
 
     full_run_background dns-tunnel ip netns exec "$NS_SVC" dnsmasq --keep-in-foreground \
         --no-resolv --no-hosts --bind-interfaces --listen-address=10.80.1.100 \
@@ -244,6 +246,8 @@ full_verify_restored() {
         fail "the client changed the original default route"
     full_client_namespace stub resolvectl dns "$A_PEER_IF" | grep -Fq 192.168.50.1 ||
         fail "the client changed the original DNS link configuration"
+    full_client_namespace stub resolvectl domain "$A_PEER_IF" | grep -Fq '~hikablue.test' ||
+        fail "the client changed the original DNS routing domain"
     lab_as_root ip netns exec "$NS_A" ping -6 -c 1 -W 2 fd29:ab::1 >/dev/null ||
         fail "IPv6 did not return after cleanup"
     [ "$(full_client_namespace stub dig +short +tries=1 +time=2 @192.168.50.1 svc.hikablue.test)" = 192.168.50.1 ] ||

@@ -391,6 +391,30 @@ for the packet paths and the isolated acceptance scenario. Use the
 [control-plane configuration](../../control-dotnet/README.md#authenticated-wireguard-sessions)
 to enable real user authentication and per-node pools.
 
+## WireGuard target-network acceptance
+
+Use an approved node and two test clients with a test account at the
+configured issuer. Record the versions, node pools, allowed egress
+interface, control and UDP endpoints, resolver, and test service before
+connecting.
+
+1. Record the clients' original routes and resolver settings. Connect
+   both clients and wait for the tunneled probe to report connectivity.
+   Check the control API over its original path and confirm the assigned
+   addresses fall inside the corresponding node pools.
+2. Verify the expected DNS answer through the tunnel. Use an approved
+   underlay resolver and IPv6 destination to check that both bypass
+   attempts are blocked during a full IPv4 session.
+3. Send only test data to the approved service. Check TCP transfer in
+   both directions and UDP at the agreed MTU. Inspect the exit
+   counters and confirm clients cannot reach each other through the node.
+4. Revoke one session, verify access stops, and confirm the lease is
+   released only after the node acknowledges peer removal. Check that
+   the other client remains connected.
+5. Recover one test client from abrupt termination, then disconnect it
+   normally. Compare the final routes, resolver, and owned firewall
+   objects with the baseline.
+
 ## Explicit limits
 
 - Acceptance for real traffic requires an authorized check in the target

@@ -37,6 +37,10 @@ O nó mascara o tráfego de saída correspondente, bloqueia o restante do encami
 
 ## Reproduza e opere
 
+O cliente adiciona os sufixos DNS específicos existentes como domínios
+de roteamento no enlace do túnel. As configurações DNS dos enlaces
+originais ficam disponíveis para a recuperação.
+
 Em um laboratório Debian isolado, instale os [pré-requisitos de sessão](../../tests/lab/session-e2e.md#prerequisites), `nftables`, `systemd-resolved`, `dbus`, `dnsutils`, `dnsmasq-base` e `iperf3`.
 
 ```bash
@@ -63,6 +67,12 @@ Preveja o que acontece ao consultar diretamente o DNS original durante o túnel 
 - **Token de acesso** representa identidade e permissões para uma API. **Emissor**, **audiência**, **sujeito** e **escopo** identificam quem emitiu, a API de destino, o usuário e a permissão.
 - **Pool** é a faixa IPv4 atribuída ao nó. O primeiro endereço utilizável fica reservado para a interface do nó.
 - `bash` executa os scripts. `sudo` fornece privilégios na VM isolada. `--wireguard-full` seleciona o cenário completo e `--wireguard` seleciona o serviço empacotado no teste de VM.
+
+## Evidências
+
+O teste de rede Debian 13 isolado verificou rotas IPv4, DNS, filtro
+IPv6, isolamento entre peers, 4 MiB por TCP em cada sentido com ICMP
+filtrado, o limite de MTU para UDP e a recuperação após encerramento forçado.
 
 ## Revisões
 

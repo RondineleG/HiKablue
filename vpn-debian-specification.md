@@ -26,6 +26,8 @@ flowchart LR
     G -->|Unix socket| R["Rust engine on the node"]
     C -->|UDP| R
     R -->|TUN| K["Node kernel"]
+    G -->|WireGuard peer configuration| W["Kernel WireGuard on the node"]
+    C -->|WireGuard over UDP| W
 ```
 
 Use a monorepo with `proto/`, `engine-rust/`, `agent-go/`, `control-dotnet/`, `deploy/debian/`, and `tests/e2e/`. Start with one ASP.NET Core project and one test project. Extract separate domain and data projects when the complexity warrants it. In Rust, start with binaries and a library in the same package. Pin the lab toolchain versions and document how to regenerate the Protobuf code.

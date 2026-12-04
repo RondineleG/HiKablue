@@ -37,6 +37,10 @@ The node masquerades matching egress traffic, blocks other forwarding through th
 
 ## Reproduce and operate
 
+The client adds existing, more specific DNS suffixes as routing domains
+on the tunnel link. It keeps the original links' DNS settings intact for
+recovery.
+
 Use an isolated Debian lab with the normal [session prerequisites](../../tests/lab/session-e2e.md#prerequisites), `nftables`, `systemd-resolved`, `dbus`, `dnsutils`, `dnsmasq-base`, and `iperf3`.
 
 ```bash
@@ -63,6 +67,12 @@ In the isolated lab, predict what happens to a direct query to the original unde
 - **Access token** carries the identity and permissions issued for an API. **Issuer**, **audience**, **subject**, and **scope** name the issuer, destination API, user identity, and permitted action.
 - **Pool** is a range of IPv4 addresses assigned to a node. The first usable address is reserved for the node interface.
 - `bash` runs the test scripts. `sudo` supplies test privileges in the isolated VM. `--wireguard-full` selects the full scenario and `--wireguard` selects the packaged WireGuard service in the VM test.
+
+## Evidence
+
+The isolated Debian 13 network test passed IPv4 routing, DNS, IPv6
+filtering, peer isolation, a 4 MiB TCP transfer in each direction with
+ICMP filtered, the UDP MTU boundary, and recovery after a forced exit.
 
 ## Revisions
 

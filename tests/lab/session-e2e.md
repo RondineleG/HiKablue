@@ -51,6 +51,15 @@ peer until an administrator authorizes the exact desired snapshot. The
 scenario checks that a request without the administrator token returns
 `401` and that the approved command removes the peer.
 
+Use `--wireguard-forwarding` to add the node's IPv4 egress policy and
+check masquerading and cleanup of its own table. With `--wireguard-full`,
+client A uses the full profile while client B retains a split route. The
+control API is reached over the original Ethernet path, with TLS
+forwarded intact to the loopback control service. A private resolver,
+D-Bus socket, and mount namespace keep the DNS experiment independent
+of the host. The two DNS fixtures answer with different addresses so the
+lab can identify the path from the observed response.
+
 The `--engine-restart` scenario runs client A's `vpn-cli` manager outside its
 network namespace so it can reach the loopback-bound control API. The manager
 passes `--netns` to run the child `vpn-engine` inside client A's namespace.
@@ -114,6 +123,10 @@ Run on a Linux host with:
 - `/dev/net/tun`.
 - For `--wireguard`, install `wireguard-tools` and use a Linux kernel with
   WireGuard enabled.
+- For `--wireguard-forwarding`, also install `nftables`. For
+  `--wireguard-full`, also install `systemd-resolved`, `dbus`, `dnsutils`,
+  `dnsmasq-base`, and `iperf3`. The full lab uses an isolated mount
+  namespace for resolver configuration.
 
 Ports and namespace/interface names are allocated per run; nothing needs to
 be reserved in advance. The script starts a temporary PostgreSQL cluster
@@ -129,6 +142,8 @@ password are random per run and never enter logs.
 ```bash
 tests/lab/session-e2e.sh --two-cli
 tests/lab/session-e2e.sh --wireguard
+tests/lab/session-e2e.sh --wireguard-forwarding
+tests/lab/session-e2e.sh --wireguard-full
 ```
 
 From the repository root:

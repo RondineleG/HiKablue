@@ -37,6 +37,10 @@ El nodo enmascara el tráfico de salida que coincide, bloquea el resto del reenv
 
 ## Reproduce y opera
 
+El cliente añade los sufijos DNS específicos existentes como dominios de
+enrutamiento del túnel. Conserva la configuración DNS de los enlaces
+originales para la recuperación.
+
 En un laboratorio Debian aislado, instala los [requisitos de sesión](../../tests/lab/session-e2e.md#prerequisites), `nftables`, `systemd-resolved`, `dbus`, `dnsutils`, `dnsmasq-base` e `iperf3`.
 
 ```bash
@@ -63,6 +67,12 @@ Predice qué ocurre al consultar directamente el DNS original durante el túnel 
 - **Token de acceso** representa identidad y permisos para una API. **Emisor**, **audiencia**, **sujeto** y **scope** identifican al emisor, la API, el usuario y el permiso.
 - **Pool** es el rango IPv4 asignado al nodo. La primera dirección utilizable queda reservada para la interfaz del nodo.
 - `bash` ejecuta las pruebas y `sudo` aporta privilegios en la VM aislada. `--wireguard-full` selecciona el escenario completo y `--wireguard` el servicio empaquetado en la prueba de VM.
+
+## Evidencia
+
+La prueba de red Debian 13 aislada comprobó rutas IPv4, DNS, el filtro
+IPv6, el aislamiento entre pares, 4 MiB por TCP en cada sentido con ICMP
+filtrado, el límite MTU para UDP y la recuperación tras un cierre forzado.
 
 ## Revisiones
 
