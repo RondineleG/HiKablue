@@ -215,6 +215,41 @@ are preserved rather than renumbered:
 - [ ] The protected Rust packet path reuses the same buffers without intermediate allocations or payload copies. MTU boundary packets and bidirectional TCP MSS clamping pass lab checks.
 - [ ] Disconnect and recovery procedures restore client network objects. Logs trace the flow without exposing credentials.
 
+### Evidence through milestone 5
+
+The review in [PR #27](https://github.com/RondineleG/HiKablue/pull/27) recorded
+the results below. On Debian 13, `bash tests/checks.sh --skip-lab` built the
+three components and passed all 15 applicable checks. Packet forwarding
+and application connectivity were exercised separately in an isolated lab.
+
+| Milestone | Observed behavior and reproduction | Book |
+|---|---|---|
+| 1 · Telemetry | `tests/lab/telemetry-demo.sh` observed five incoming bytes, an unhealthy engine after shutdown, and a healthy engine after restart. | [Chapter 2](book/en/ch02-telemetry-loop.md) |
+| 2 · TUN | The original raw TUN/UDP exercise passed bidirectional virtual-IP ping. The current `tests/lab/netns-ping.sh` checks the encrypted forwarding path and transient TUN cleanup. | [Chapter 1](book/en/ch01-raw-tun-udp.md) |
+| 3 · Control plane | [PostgreSQL session tests](control-dotnet/VpnControl.Tests/SessionServiceTests.cs) reserved the final IP for one of two competing requests. The agent tests cover [command replay](agent-go/pkg/orchestrator/orchestrator_test.go) and [snapshot validation before mutation](agent-go/engine_handler_test.go). | [Chapter 3](book/en/ch03-control-plane.md) |
+| 4 · End-to-end sessions | [Session lab](tests/lab/session-e2e.md) cases verified HTTP from two clients, revocation of one without interrupting the other, stream reconnection, and local expiry across an agent restart. | [Chapter 4](book/en/ch04-data-plane-crypto.md) |
+| 5 · Deployment and recovery | Installation, upgrade, and unit rollback passed in a temporary root. The engine restart and PostgreSQL restore scenarios recovered HTTP on the same session. Restore kept the session ID, owner token, virtual IP, and lease while replacing the keys. | [Chapter 5](book/en/ch05-deployment-recovery.md) |
+
+### Remaining work
+
+1. Verify the [packaged upgrade and rollback](deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd)
+   on an isolated Debian VM. Record the release versions, service
+   readiness, socket access, credential loading, and the HTTP result
+   after each switch. The earlier native systemd startup result predates
+   the current release rollback and recovery flow.
+2. Close the remaining lab acceptance gaps. The loopback-only
+   `GET /v1/nodes` still needs the admin authorization specified above.
+   The deletion guard is exercised today and normal snapshots set
+   `force=false`. The audited operator authorization for an override is
+   unimplemented. The session lab verifies two clients and supervises
+   client A with `vpn-cli` during recovery. A run with two independently
+   managed `vpn-cli` clients is still needed to satisfy the CLI criterion.
+3. For milestone 6, implement the [WireGuard backend and client configuration](#8-implementation-and-learning-roadmap).
+   Verify provisioning, forwarding, and revocation with two clients in a
+   private IPv4 split-tunnel lab. Verify that the private key stays on each
+   client. DNS, IPv6 policy, NAT, MSS clamping, and default-route behavior
+   need separate acceptance evidence for the full-tunnel profile.
+
 ## References
 
 - [Linux kernel TUN/TAP documentation](https://kernel.org/doc/html/latest/networking/tuntap.html)

@@ -38,14 +38,13 @@ func reconnectDelays(current time.Duration, establishedAt, endedAt time.Time) (d
 	return current, next
 }
 
-func watchBackendInstance(ctx context.Context, control agent.ControlClient, want string,
-	stderr io.Writer, cancel context.CancelFunc) {
+func watchBackendInstance(ctx context.Context, control agent.ControlClient, want string) bool {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-ticker.C:
 		}
 		sessions, err := control.Sessions(ctx)
@@ -53,9 +52,7 @@ func watchBackendInstance(ctx context.Context, control agent.ControlClient, want
 			continue
 		}
 		if sessions.BackendInstanceID != "" && sessions.BackendInstanceID != want {
-			fmt.Fprintln(stderr, "vpn-agent: engine backend instance changed; exiting for supervised restart")
-			cancel()
-			return
+			return true
 		}
 	}
 }
@@ -109,8 +106,6 @@ func runWithContext(parent context.Context, args []string, stdout, stderr io.Wri
 
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	runCtx, cancelRun := context.WithCancel(ctx)
-	defer cancelRun()
 	expiryStatePath, err := agent.PrepareExpiryStateDir(*stateDir)
 	if err != nil {
 		fmt.Fprintln(stderr, "vpn-agent:", err)
@@ -128,8 +123,6 @@ func runWithContext(parent context.Context, args []string, stdout, stderr io.Wri
 		fmt.Fprintln(stderr, "vpn-agent: load expiry state:", err)
 		return 1
 	}
-	go handler.RunExpiryLoop(runCtx, 500*time.Millisecond)
-
 	cfg := orchestrator.Config{
 		Address:           *address,
 		CaPath:            *caPath,
@@ -141,7 +134,21 @@ func runWithContext(parent context.Context, args []string, stdout, stderr io.Wri
 		HeartbeatInterval: 2 * time.Second,
 	}
 	cfg.ReplayState = orchestrator.NewReplayState(cfg.NodeId, cfg.BackendInstanceId)
-	go watchBackendInstance(runCtx, control, cfg.BackendInstanceId, stderr, cancelRun)
+
+	runCtx, cancelRun := context.WithCancel(ctx)
+	go handler.RunExpiryLoop(runCtx, 500*time.Millisecond)
+	backendChanged := make(chan bool)
+	go func() {
+		changed := watchBackendInstance(runCtx, control, cfg.BackendInstanceId)
+		cancelRun()
+		backendChanged <- changed
+	}()
+	defer func() {
+		cancelRun()
+		if <-backendChanged {
+			fmt.Fprintln(stderr, "vpn-agent: engine backend instance changed; exiting for supervised restart")
+		}
+	}()
 
 	backoff := reconnectInitialDelay
 	for runCtx.Err() == nil {

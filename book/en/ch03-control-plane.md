@@ -560,16 +560,13 @@ to verify deadline persistence when the engine response is lost, peer ID
 reuse, snapshot validation, and startup with corrupt expiry state. These
 tests use local Unix sockets.
 
-Contract note: the specification table still calls the Go↔Rust methods
-`AddPeer`/`RemovePeer`/`SyncPeers` on `/run/vpn/engine.sock`. Milestone 4
-keeps the already delivered boundary instead — a separate control socket
-with `StagePeer`, `Activate`, `Retire`, `RevokePeer`, and `GetSessions` —
-because renaming it was not needed for the acceptance behavior. Backend
-restart reprovisioning of the same session is deliberately not claimed:
-snapshots carry key references, not raw keys, so a new backend cannot
-reconstruct old epochs. Milestone 5 instead invalidates pre-restart
-sessions after confirmed empty-state reconciliation and requires a fresh
-API session with fresh keys.
+Go calls `StagePeer`, `Activate`, `Retire`, `RevokePeer`, and
+`GetSessions` on the Rust control socket. `GetMetrics` uses a separate
+socket. After a backend restart, snapshots carry only references, so the
+new backend cannot recover the previous keys. The original deployment
+exercise created a fresh API session. The current recovery in
+[Chapter 5](ch05-deployment-recovery.md) provisions fresh keys after the
+empty-state ACK while keeping the same non-expired session and IP lease.
 
 ### Observed control-plane result
 
@@ -614,3 +611,4 @@ become 0. A was not reactivated.
 - `r6` — backend restart semantics refined in milestone 5: old sessions are excluded from the first fresh-backend snapshot, become `failed` only after confirmed application, and require a fresh API session.
 - `r7` — reset recovery serialized with provisioning: registration writes are atomic, pending resets survive pre-ACK reconnects, and reset-marked nodes are ineligible for new sessions until the confirming ACK.
 - `r8` — stream publication hardened: replacement streams are hidden while registration is uncommitted and published only after the registration transaction commits.
+- `r9` — Align the socket contract and restart summary with current same-session recovery.

@@ -106,7 +106,8 @@ unprivileged — and prints `telemetry-demo: PASS` only after observing:
 2. `GET /v1/nodes` lists the node carrying those metrics;
 3. after `SIGTERM`, the agent's fetch fails and the next heartbeat the
    script forwards reports `engineHealthy: false`;
-4. after restart, `GetMetrics` answers again.
+4. after restart, `GetMetrics` answers again and the next heartbeat makes
+   `GET /v1/nodes` report `engineHealthy: true`.
 
 ## Reading the code
 
@@ -218,6 +219,7 @@ pub(crate) async fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
 
 ## Revision notes
 
+- `r15` — Document the assertion that the API reports recovery after the engine restarts.
 - `r14` — Sync the metrics read-deadline excerpt with the implementation.
 - `r13` — Documented limitations closed: heartbeats require the shared
   `X-Heartbeat-Token` (startup refuses without `VpnControl:HeartbeatToken`),

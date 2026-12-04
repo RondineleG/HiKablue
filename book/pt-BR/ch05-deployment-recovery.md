@@ -143,9 +143,7 @@ if err != nil {
     continue
 }
 if sessions.BackendInstanceID != "" && sessions.BackendInstanceID != want {
-    fmt.Fprintln(stderr, "vpn-agent: engine backend instance changed; exiting for supervised restart")
-    cancel()
-    return
+    return true
 }
 ```
 
@@ -154,8 +152,9 @@ Linha por linha:
 - `GetSessions` é a leitura local autoritativa. Erro significa engine caído
   ou socket não pronto; **não** prova reinício, então o loop continua.
 - ID vazio é ignorado porque não pode ser cercado com segurança.
-- ID diferente e não vazio prova backend novo. O agente informa o motivo,
-  cancela o próprio contexto e sai.
+- Um ID diferente e não vazio confirma um backend novo. O monitor retorna
+  `true` e cancela a execução. O loop principal espera o resultado,
+  registra o motivo do reinício e sai.
 - `Restart=always` inicia outro agente. Esse processo lê o ID novo antes de
   abrir o próximo `NodeChannel`.
 
@@ -501,12 +500,12 @@ observações separadas: a release compilou, o engine descartou/encaminhou
 pacotes e a verificação HTTP retornou o corpo exato `hikablue-m4-ok` pela
 sessão nova.
 
-## Verificação do milestone 5 no Windows
+## Verificação histórica do Marco 5 no Windows
 
 Estas são observações das correções da revisão na estação de desenvolvimento
 Windows. Uma verificação bloqueada antes das assertions não é um PASS.
 
-| Verificação | Resultado atual |
+| Verificação | Resultado observado |
 |---|---|
 | `cargo fmt --all -- --check` em `engine-rust` | PASS — executado com o Cargo instalado para o usuário |
 | `cargo check --all-targets --locked` em `engine-rust` | BLOQUEADO antes de compilar o projeto porque falta MSVC `link.exe` |
@@ -563,7 +562,7 @@ isolado é `tests/lab/session-e2e.sh --database-restore`.
 |---|---|---|
 | instalação Debian repetível | `deploy/debian/build-release.sh`, `install.sh` | `tests/deploy/install-rollback.test.sh` |
 | upgrade e rollback de binários e units | `deploy/debian/rollback.sh` | mesmo teste offline |
-| ownership de serviços | `deploy/debian/systemd/`, `service-scripts/` | sintaxe shell/revisão estática + verificação real dos sockets sob systemd |
+| ownership de serviços | `deploy/debian/systemd/`, `service-scripts/` | inicialização e sockets verificados historicamente no Debian 12; upgrade e rollback atuais sob systemd pendentes |
 | rekey da mesma sessão após reinício do backend | `control-dotnet/VpnControl/Services/NodeChannelService.cs`, `control-dotnet/VpnControl/Services/SessionProvisioning.cs`, `engine-rust/src/bin/vpn-cli.rs` | `BackendRestartRekeysSessionsAfterConfirmedEmptyStateAndKeepsTheirLeases` (teste de integração no Debian passou com Docker) |
 | revogação durante reset pendente | `NodeChannelService.cs`, `SessionService.cs` | `RevocationDuringBackendResetIsFinalizedByEmptyStateAck` (teste no Debian passou com Docker) |
 | expiração durante reset pendente | `LeaseReaperWorker.cs`, `NodeChannelService.cs` | `ReaperDefersExpiredRevokeUntilPendingResetAck` (teste no Debian passou com Docker) |
@@ -682,13 +681,18 @@ repositório.
 
 ## Adiamentos explícitos
 
-- O código de rekey da mesma sessão e o gerenciador cliente do laboratório
-  estão implementados, mas esta estação ainda não executou o teste de
-  aceitação atual em Linux isolado.
+- O [PR #27](https://github.com/RondineleG/HiKablue/pull/27) verificou a
+  recuperação da mesma sessão após reiniciar o engine e restaurar o banco
+  no laboratório Debian 13 isolado. O próximo teste de implantação é
+  atualizar e reverter os pacotes atuais com os serviços gerenciados
+  pelo systemd.
+  [Procedimento em VM](../../deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd)
 - `vpn-cli` e UDP bruto continuam sendo ferramentas de laboratório; não há
   suporte a autenticação de cliente ou tráfego de produção.
-- DNS, rollback de rota default/túnel completo, IPv6, NAT, MSS clamping e
-  WireGuard continuam adiados para o Marco 6/fase de túnel completo.
+- O Marco 6 começa com WireGuard e túnel dividido IPv4 privado.
+  DNS, reversão da rota padrão, política IPv6, NAT e ajuste de MSS
+  ficam para a verificação do túnel completo.
+  [Trabalho pendente](../../vpn-debian-specification.md#remaining-work)
 - Backup/restauração e rotação de credenciais criptografadas são operações
   manuais do operador; agendamento automático, replicação remota, emissão de
   certificados e geração de segredos de origem continuam fora do escopo.
@@ -705,3 +709,4 @@ repositório.
 - `r7` — A validação de restauração do PostgreSQL funciona para um dono de banco sem privilégios de superusuário. O teste Linux do supervisor cobre uma consulta obsoleta, a troca do engine e a limpeza via SIGTERM. O script de credenciais monta o link temporário a partir do caminho já inicializado.
 - `r8` — O status da sessão vincula a época a um backend autenticado. O laboratório de restauração cobre a recuperação em uma época menor com o cliente em execução.
 - `r9` — O teste offline compara as units instaladas com a release selecionada. O laboratório espera o HTTP responder antes de verificar o encaminhamento.
+- `r10` — Explica como o registro do reinício do agente é sincronizado e documenta o exercício pendente de upgrade e rollback sob systemd.

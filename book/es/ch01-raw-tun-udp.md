@@ -451,9 +451,9 @@ del underlay (`172.30.0.11/12` en lugar de `192.168.56.11/12`).
 | `vpn-engine` sobre un `tun0` existente | Nodo B Debian 13 | rechazado (`already exists`); interfaz ajena intacta |
 | Datagrama de 2500 bytes, cabecera falsificada TL=2048 | Nodo A Debian 13 | descartado por longitud real; nada en `tun0` |
 
-Todo lo del alcance de la Fase 1 quedó verificado. La conectividad a nivel de
-aplicación a través de un nodo (p. ej. HTTP a un tercer equipo) está *fuera de
-alcance*: requiere reenvío y NAT, que están diferidos.
+La Fase 1 verificó el túnel punto a punto. El ejercicio HTTP privado del
+[capítulo 4](ch04-data-plane-crypto.md) añade reenvío y una ruta de retorno
+explícita. El NAT general queda fuera del alcance del laboratorio.
 
 ## Ejercicio — predice la captura antes de mirar
 
@@ -477,6 +477,8 @@ distinción interno/externo. Un `ping -c1` produce dos datagramas: la solicitud
 de ida y la respuesta de vuelta.
 
 ## Notas de revisión
+
+- `r6` — Enlaza la verificación punto a punto con el ejercicio posterior de HTTP por el nodo.
 
 - `r1` — Bucle en crudo de la Fase 1 entregado y verificado en contenedores
   Debian 12/13. Cuando llegue el transporte protegido (cabecera de 14 bytes +

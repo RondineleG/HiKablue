@@ -143,9 +143,7 @@ if err != nil {
     continue
 }
 if sessions.BackendInstanceID != "" && sessions.BackendInstanceID != want {
-    fmt.Fprintln(stderr, "vpn-agent: engine backend instance changed; exiting for supervised restart")
-    cancel()
-    return
+    return true
 }
 ```
 
@@ -154,8 +152,9 @@ Línea por línea:
 - `GetSessions` es la lectura local autoritativa. Un error significa motor
   caído o socket no listo; **no** prueba reinicio, así el bucle continúa.
 - Un ID vacío se ignora porque no puede vallarse con seguridad.
-- Un ID distinto y no vacío prueba un backend nuevo. El agente explica el
-  motivo, cancela su contexto y sale.
+- Un ID distinto y no vacío confirma un backend nuevo. El monitor devuelve
+  `true` y cancela la ejecución. El bucle principal espera el resultado,
+  registra el motivo del reinicio y sale.
 - `Restart=always` arranca un agente nuevo. Ese proceso lee el ID fresco
   antes de abrir el siguiente `NodeChannel`.
 
@@ -506,13 +505,13 @@ observaciones separadas: la release compiló, el motor descartó/reenvió
 paquetes y la comprobación HTTP devolvió el cuerpo exacto
 `hikablue-m4-ok` por la sesión nueva.
 
-## Verificación del milestone 5 en Windows
+## Verificación histórica del milestone 5 en Windows
 
 Estas son observaciones de las correcciones de revisión en la estación Windows
 de desarrollo. Una comprobación bloqueada antes de sus assertions no es un
 PASS.
 
-| Comprobación | Resultado actual |
+| Comprobación | Resultado observado |
 |---|---|
 | `cargo fmt --all -- --check` desde `engine-rust` | PASS — ejecutado con el Cargo instalado para el usuario |
 | `cargo check --all-targets --locked` desde `engine-rust` | BLOQUEADO antes de compilar el proyecto porque falta MSVC `link.exe` |
@@ -571,14 +570,14 @@ detener el motor. El ejercicio aislado es
 |---|---|---|
 | instalación Debian repetible | `deploy/debian/build-release.sh`, `install.sh` | `tests/deploy/install-rollback.test.sh` |
 | upgrade y rollback de binarios y unidades | `deploy/debian/rollback.sh` | misma prueba offline |
-| propiedad de servicios | `deploy/debian/systemd/`, `service-scripts/` | sintaxis shell/revisión estática + verificación real de sockets bajo systemd |
+| propiedad de servicios | `deploy/debian/systemd/`, `service-scripts/` | arranque y comprobación de sockets históricos en Debian 12; actualización y reversión actuales bajo systemd pendientes |
 | rekey de la misma sesión tras reinicio del backend | `control-dotnet/VpnControl/Services/NodeChannelService.cs`, `control-dotnet/VpnControl/Services/SessionProvisioning.cs`, `engine-rust/src/bin/vpn-cli.rs` | `BackendRestartRekeysSessionsAfterConfirmedEmptyStateAndKeepsTheirLeases` (prueba de integración en Debian superada con Docker) |
 | revocación durante un reset pendiente | `NodeChannelService.cs`, `SessionService.cs` | `RevocationDuringBackendResetIsFinalizedByEmptyStateAck` (prueba en Debian superada con Docker) |
 | expiración durante un reset pendiente | `LeaseReaperWorker.cs`, `NodeChannelService.cs` | `ReaperDefersExpiredRevokeUntilPendingResetAck` (prueba en Debian superada con Docker) |
 | época de clave obsoleta del cliente | `vpn-cli.rs:supervise` | `supervisor_keeps_engine_on_stale_epoch_and_stops_on_sigterm` — el motor simulado continúa después de una consulta obsoleta, se reemplaza con un backend nuevo en una época menor y se detiene con SIGTERM |
 | restauración con un cliente en ejecución | `SessionService.cs`, `NodeStreamRegistry.cs`, `vpn-cli.rs` | `ArchivedActiveKeysAreWithheldUntilTheMatchingBackendRegisters`, `tests/lab/session-e2e.sh --database-restore` |
 | pérdida de stream reconcilia | outbox/NodeChannel del milestone 4 | `tests/lab/session-e2e.sh --drop` |
-| restauración de red | propiedad TUN transitoria y supervisión de `vpn-cli` | limpieza histórica del TUN observada; rekey/restauración de ruta actuales pendientes del laboratorio Linux |
+| restauración de red | propiedad TUN transitoria y supervisión de `vpn-cli` | el laboratorio Debian observó la recreación de la ruta tras cambiar las claves y la limpieza del TUN y su ruta tras la finalización abrupta |
 | vida del motor ligada al gestor cliente | `engine-rust/src/bin/vpn-cli.rs` | `parent_death_signal_terminates_engine_child` (prueba de regresión en Debian superada con un proceso hijo simulado) |
 | credenciales systemd cifradas | `deploy/debian/provision-credentials.sh`, units systemd, `control-dotnet/VpnControl/Security/SystemdCredentialConfiguration.cs` | `SystemdCredentialConfigurationTests`, `tests/deploy/credentials.test.sh` (pruebas de configuración y rotación offline superadas en Debian) |
 | longitud UTF-8 del secreto de token de sesión | `SystemdCredentialConfiguration.cs`, `SessionService.cs` | `UnicodeSessionTokenSecretUsesUtf8ByteLength` (prueba en Debian superada con Docker) |
@@ -690,13 +689,18 @@ credenciales al repositorio.
 
 ## Diferidos explícitos
 
-- El código de rekey de la misma sesión y el gestor cliente del laboratorio
-  están implementados, pero este equipo no ha ejecutado la prueba de
-  aceptación actual en Linux aislado.
+- El [PR #27](https://github.com/RondineleG/HiKablue/pull/27) verificó la
+  recuperación de la misma sesión tras reiniciar el motor y restaurar la
+  base de datos en el laboratorio Debian 13 aislado. La próxima comprobación
+  de despliegue es actualizar y revertir los paquetes actuales con los
+  servicios gestionados por systemd.
+  [Procedimiento en una VM](../../deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd)
 - `vpn-cli` y UDP crudo siguen siendo herramientas de laboratorio; no se
   admite autenticación de cliente ni tráfico de producción.
-- DNS, rollback de ruta default/túnel completo, IPv6, NAT, MSS clamping y
-  WireGuard siguen diferidos al milestone 6/fase de túnel completo.
+- El milestone 6 empieza con WireGuard y un túnel dividido IPv4 privado.
+  DNS, reversión de ruta predeterminada, política IPv6, NAT y ajuste de MSS
+  corresponden a la verificación del túnel completo.
+  [Trabajo pendiente](../../vpn-debian-specification.md#remaining-work)
 - Backup/restauración y rotación de credenciales cifradas son operaciones
   manuales del operador; planificación automática, replicación remota,
   emisión de certificados y generación de secretos fuente siguen fuera de
@@ -714,3 +718,4 @@ credenciales al repositorio.
 - `r7` — La comprobación previa de restauración de PostgreSQL funciona con un propietario sin privilegios de superusuario. La prueba Linux del supervisor cubre una consulta obsoleta, el reemplazo del motor y la limpieza con SIGTERM. El script de credenciales construye el enlace temporal a partir de la ruta ya inicializada.
 - `r8` — El estado de sesión asocia la época con un backend autenticado. El laboratorio de restauración comprueba la recuperación en una época menor con el cliente en ejecución.
 - `r9` — La prueba offline compara las unidades instaladas con la release seleccionada. El laboratorio espera la disponibilidad de HTTP antes de verificar el reenvío.
+- `r10` — Explica cómo se sincroniza el registro del reinicio del agente y documenta el ejercicio pendiente de actualización y reversión bajo systemd.

@@ -439,9 +439,9 @@ addresses (`172.30.0.11/12` instead of `192.168.56.11/12`).
 | `vpn-engine` on existing `tun0` | Debian 13 node B | refused (`already exists`); foreign interface untouched |
 | 2500-byte datagram, forged header TL=2048 | Debian 13 node A | dropped by real length; nothing on `tun0` |
 
-Everything in the Phase 1 scope was verified. Application-level connectivity
-through a node (e.g. HTTP to a third host) is *out of scope*: it needs
-forwarding and NAT, which are deferred.
+Phase 1 verified the point-to-point tunnel. The private HTTP exercise in
+[Chapter 4](ch04-data-plane-crypto.md) adds forwarding and an explicit
+return route. General NAT remains outside the lab's scope.
 
 ## Exercise — predict the capture before you look
 
@@ -464,6 +464,8 @@ to put on the wire. *Check:* if `eth0` shows only the underlay addresses and
 One `ping -c1` yields two datagrams — request out, reply back.
 
 ## Revision notes
+
+- `r6` — Link point-to-point verification to the later routed HTTP exercise.
 
 - `r1` — Phase 1 raw loop delivered and verified on Debian 12/13 containers.
   When the protected transport (14-byte header + AEAD, spec §6) lands, this

@@ -7,8 +7,8 @@ services, issue certificates, or generate private keys.
 
 ## Contents
 
-- `build-release.sh` — builds the Rust engine, Go agent, and published .NET
-  control plane and client CLI into one versioned release tree.
+- `build-release.sh` — builds the Rust engine and client CLI, the Go agent,
+  and the published .NET control plane into one versioned release tree.
 - `install.sh` — installs that tree under `/opt/hikablue/releases/<version>`,
   copies units/samples, creates service users on a real host, and atomically
   moves `/opt/hikablue/current`.
@@ -142,10 +142,10 @@ the fresh identity even if the engine is replaced outside systemd.
 Offline installation and real service startup are separate verifications.
 `tests/deploy/install-rollback.test.sh` proves file layout and symlink
 transitions in a temporary root; it does not prove that systemd can start
-the units. On a real Debian host, verify startup separately: both units
-must be `active`, the engine and agent sockets must be group-owned by
-`hikablue-agent` with mode `0660`, and a shell running as `hikablue-agent`
-must receive successful `GetMetrics` and `GetSessions` responses.
+the units. On a real Debian host, verify startup separately. The engine
+and agent units must be `active`, the metrics and control sockets must be
+group-owned by `hikablue-agent` with mode `0660`, and the agent must be
+able to call `GetMetrics` and `GetSessions`.
 
 Stop services explicitly:
 
@@ -259,6 +259,47 @@ in the isolated lab. The checksum verifies archive integrity against the
 manifest. Apply EF Core migrations with `dotnet ef database update` or
 the service startup path used by the deployment. Roll back the database only
 from a backup or an explicitly tested reverse migration.
+
+## Verify an upgrade and rollback under systemd
+
+The temporary-root test verifies release selection and file contents. The
+Debian 13 session lab exercises recovery with processes started by the
+test script. Use a disposable Debian VM with systemd as PID 1 to verify the
+packaged service lifecycle. Prepare two versioned releases with compatible
+database schemas, an isolated test network and database, and the test
+credentials described above. Use only synthetic traffic.
+
+1. Install the first release, stage its credentials, and start the services
+   as described above. Record the release version, confirm each required
+   unit is active, and verify database readiness, agent registration, and
+   both engine sockets. Provision a test session and record the expected
+   HTTP body returned through the tunnel.
+2. Follow the install or upgrade procedure for the second release and
+   restart the units. Check that `current` selects the second release and
+   `previous` selects the first. Repeat the readiness, registration,
+   socket, and tunnel checks with a test session.
+3. Follow the rollback procedure and restart the units. Check that
+   `current` again selects the first release and that the installed unit
+   files match that release. Repeat the same service and HTTP checks.
+   The backup and restore procedure applies separately if the schema
+   changes.
+4. Stop the three services and verify that the engine's transient TUN
+   interface and connected route are removed. Record the two release
+   versions and the observed results without including keys or tokens.
+
+On the VM, run the relevant checks for each role after starting its units.
+Agent registration also checks access to the control socket because the
+agent reads the backend identity through `GetSessions` before registering.
+
+```bash
+readlink /opt/hikablue/current
+systemctl is-active hikablue-engine.service
+systemctl is-active hikablue-agent.service
+systemctl is-active hikablue-control.service
+stat -c '%a %U %G %n' /run/hikablue-engine/engine.sock /run/hikablue-engine/control.sock
+sudo -u hikablue-agent /opt/hikablue/current/bin/vpn-agent \
+  --metrics-sock /run/hikablue-engine/engine.sock
+```
 
 ## Backend-reset ordering
 

@@ -145,9 +145,7 @@ if err != nil {
     continue
 }
 if sessions.BackendInstanceID != "" && sessions.BackendInstanceID != want {
-    fmt.Fprintln(stderr, "vpn-agent: engine backend instance changed; exiting for supervised restart")
-    cancel()
-    return
+    return true
 }
 ```
 
@@ -157,8 +155,9 @@ Line by line:
   down or the socket is not ready; it does **not** prove a restart, so the
   loop continues.
 - An empty ID is ignored because it cannot be fenced safely.
-- A different non-empty ID is positive evidence of a fresh backend. The
-  agent prints the reason, cancels its own context, and exits.
+- A different non-empty ID confirms a fresh backend. The watcher returns
+  `true` and cancels the run. The main loop waits for the result, logs the
+  restart reason, and exits.
 - systemd's `Restart=always` starts a new agent process. That process reads
   the fresh backend ID before opening the next `NodeChannel`.
 
@@ -494,12 +493,12 @@ connectivity were separate observations: the release built, the engine
 dropped/forwarded packets, and the HTTP assertion returned the exact body
 `hikablue-m4-ok` through the fresh session.
 
-## Milestone 5 verification on Windows
+## Historical milestone 5 verification on Windows
 
 These are observations from the review-fix changes on the Windows development
 workstation. A check blocked before its assertions is not a pass.
 
-| Check | Current result |
+| Check | Observed result |
 |---|---|
 | `cargo fmt --all -- --check` from `engine-rust` | PASS — invoked with the user-local Cargo executable |
 | `cargo check --all-targets --locked` from `engine-rust` | BLOCKED before project compilation because MSVC `link.exe` is missing |
@@ -554,7 +553,7 @@ is `tests/lab/session-e2e.sh --database-restore`.
 |---|---|---|
 | repeatable Debian installation | `deploy/debian/build-release.sh`, `install.sh` | `tests/deploy/install-rollback.test.sh` |
 | upgrade and rollback of binaries and units | `deploy/debian/rollback.sh` | same offline test |
-| service ownership | `deploy/debian/systemd/`, `service-scripts/` | shell syntax/static review + real systemd socket check |
+| service ownership | `deploy/debian/systemd/`, `service-scripts/` | historical Debian 12 startup and socket check; current upgrade and rollback under systemd pending |
 | same-session rekey after backend restart | `control-dotnet/VpnControl/Services/NodeChannelService.cs`, `control-dotnet/VpnControl/Services/SessionProvisioning.cs`, `engine-rust/src/bin/vpn-cli.rs` | `BackendRestartRekeysSessionsAfterConfirmedEmptyStateAndKeepsTheirLeases` (Debian integration test passed with Docker) |
 | revoke during a pending backend reset | `NodeChannelService.cs`, `SessionService.cs` | `RevocationDuringBackendResetIsFinalizedByEmptyStateAck` (Debian test passed with Docker) |
 | expiry during a pending backend reset | `LeaseReaperWorker.cs`, `NodeChannelService.cs` | `ReaperDefersExpiredRevokeUntilPendingResetAck` (Debian test passed with Docker) |
@@ -675,12 +674,16 @@ repository.
 
 ## Explicit deferrals
 
-- The same-session rekey code and lab client manager are implemented, but the
-  current isolated Linux acceptance test has not run on this workstation.
+- [PR #27](https://github.com/RondineleG/HiKablue/pull/27) verified
+  same-session recovery after engine restart and database restore in the
+  isolated Debian 13 lab. Upgrading and rolling back the current packages
+  with systemd running the services is the next deployment check.
+  [VM procedure](../../deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd)
 - `vpn-cli` and raw UDP remain isolated-lab tools; production client
   authentication and production traffic are not supported.
-- DNS, default-route/full-tunnel rollback, IPv6 policy, NAT, MSS clamping,
-  and WireGuard remain deferred to the milestone-6/full-tunnel phase.
+- Milestone 6 starts with WireGuard and private IPv4 split tunneling.
+  DNS, default-route rollback, IPv6 policy, NAT and MSS clamping belong
+  to full-tunnel verification. [Remaining work](../../vpn-debian-specification.md#remaining-work)
 - Backup/restore and encrypted credential rotation are operator-invoked;
   automated backup scheduling, remote replication, certificate issuance,
   and source-secret generation remain out of scope.
@@ -697,3 +700,4 @@ repository.
 - `r7` — PostgreSQL restore preflight works with a non-superuser owner. A Linux supervisor test covers a stale poll, engine replacement, and SIGTERM cleanup. The credential helper constructs temporary links from the initialized link path.
 - `r8` — Session status couples the epoch to an authenticated backend. The database-restore lab exercises recovery at a lower epoch with the client still running.
 - `r9` — The offline rollback test compares the installed units with the selected release. The session lab checks HTTP readiness before forwarding validation.
+- `r10` — Explain the agent's synchronized restart logging and document the outstanding systemd upgrade and rollback exercise.

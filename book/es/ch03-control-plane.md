@@ -578,17 +578,14 @@ motor, la reutilización del ID de un peer, la validación de snapshots y el
 arranque con un estado de expiración dañado. Estas pruebas usan sockets
 Unix locales.
 
-Nota de contrato: la tabla de la especificación todavía nombra los
-métodos Go↔Rust `AddPeer`/`RemovePeer`/`SyncPeers` en
-`/run/vpn/engine.sock`. El milestone 4 conserva la frontera ya entregada
-—un socket de control separado con `StagePeer`, `Activate`, `Retire`,
-`RevokePeer` y `GetSessions`— porque renombrarla no era necesario para el
-comportamiento de aceptación. La reprovisión de la misma sesión tras
-reiniciar el backend no se reivindica: los snapshots llevan referencias,
-no claves crudas, así un backend nuevo no puede reconstruir épocas viejas.
-El milestone 5 invalida las sesiones anteriores al reinicio tras una
-reconciliación de estado vacío confirmada y exige una sesión API nueva con
-claves frescas.
+Go llama a `StagePeer`, `Activate`, `Retire`, `RevokePeer` y
+`GetSessions` en el socket de control de Rust. `GetMetrics` usa un socket
+separado. Tras reiniciar el backend, los snapshots solo llevan referencias,
+por lo que el nuevo backend no puede recuperar las claves anteriores.
+El ejercicio de despliegue original creaba una nueva sesión de API. La
+recuperación actual del [capítulo 5](ch05-deployment-recovery.md) aprovisiona
+claves nuevas tras el ACK de estado vacío y conserva la misma sesión
+vigente y su concesión de IP.
 
 ### Resultado observado del plano de control
 
@@ -635,3 +632,4 @@ reactivó.
 - `r6` — semántica del reinicio del backend refinada en el milestone 5: las sesiones viejas quedan fuera del primer snapshot del backend nuevo, pasan a `failed` solo tras aplicación confirmada y exigen una nueva sesión API.
 - `r7` — recuperación del reset serializada con aprovisionamiento: registro atómico, resets pendientes conservados entre reconexiones antes del ACK y nodos inelegibles hasta el ACK confirmador.
 - `r8` — publicación del stream endurecida: los streams sustitutos quedan ocultos mientras el registro no confirma y se publican solo después del commit de la transacción.
+- `r9` — Actualiza el contrato de sockets y el reinicio con la recuperación de la misma sesión.

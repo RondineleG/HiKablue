@@ -441,9 +441,9 @@ underlay (`172.30.0.11/12` em vez de `192.168.56.11/12`).
 | `vpn-engine` sobre um `tun0` existente | Nó B Debian 13 | recusado (`already exists`); interface alheia intacta |
 | Datagrama de 2500 bytes, cabeçalho falsificado TL=2048 | Nó A Debian 13 | descartado pelo comprimento real; nada na `tun0` |
 
-Tudo dentro do escopo da Fase 1 foi verificado. Conectividade em nível de
-aplicação através de um nó (p. ex. HTTP para um terceiro host) está *fora do
-escopo*: exige encaminhamento e NAT, que estão adiados.
+A Fase 1 verificou o túnel ponto a ponto. O exercício HTTP privado do
+[capítulo 4](ch04-data-plane-crypto.md) acrescenta encaminhamento e uma rota
+de retorno explícita. O NAT geral fica fora do escopo do laboratório.
 
 ## Exercício — preveja a captura antes de olhar
 
@@ -467,6 +467,8 @@ interno/externo. Um `ping -c1` gera dois datagramas — a requisição de ida e 
 resposta de volta.
 
 ## Notas de revisão
+
+- `r6` — Vincula a verificação ponto a ponto ao exercício posterior de HTTP pelo nó.
 
 - `r1` — Laço puro da Fase 1 entregue e verificado em contêineres Debian 12/13.
   Quando o transporte protegido (cabeçalho de 14 bytes + AEAD, spec §6)
