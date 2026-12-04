@@ -695,8 +695,8 @@ credenciales al repositorio.
   reversión de los paquetes con systemd también pasaron en una VM Debian 13
   separada sobre QEMU.
   [Procedimiento en una VM](../../deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd)
-- `vpn-cli` y UDP crudo siguen siendo herramientas de laboratorio; no se
-  admite autenticación de cliente ni tráfico de producción.
+- El perfil TUN/UDP de este capítulo sirve al laboratorio aislado. El
+  [capítulo 7](ch07-full-tunnel-operation.md) cubre la autenticación y el servicio WireGuard.
 - El milestone 6 empieza con WireGuard y un túnel dividido IPv4 privado.
   DNS, reversión de ruta predeterminada, política IPv6, NAT y ajuste de MSS
   corresponden a la verificación del túnel completo.

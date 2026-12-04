@@ -30,6 +30,7 @@ full_client_namespace() {
 full_prepare() {
     local original_gateway=192.168.50.254
     lab_as_root ip -n "$NS_A" -4 route add default via "$original_gateway" dev "$A_PEER_IF"
+    lab_as_root ip netns exec "$NS_A" nft add table inet hk_lab_client_unrelated
     lab_as_root ip -n "$NS_A" -6 addr add fd29:ab::2/64 dev "$A_PEER_IF" nodad
     lab_as_root ip -n "$NS_EXIT" -6 addr add fd29:ab::1/64 dev "$BR_IF" nodad
 
@@ -236,6 +237,9 @@ PY
 full_verify_restored() {
     [ -z "$(lab_as_root ip -n "$NS_A" -4 rule show | grep -E '^110[01]:' || true)" ] ||
         fail "the client left full-tunnel policy rules installed"
+    [ "$(lab_as_root ip netns exec "$NS_A" nft -j list tables |
+        jq -r '.nftables[] | select(.table) | .table.name')" = hk_lab_client_unrelated ] ||
+        fail "the client left its firewall installed or changed the unrelated table"
     lab_as_root ip -n "$NS_A" -4 route show default | grep -Fq 'via 192.168.50.254' ||
         fail "the client changed the original default route"
     full_client_namespace stub resolvectl dns "$A_PEER_IF" | grep -Fq 192.168.50.1 ||

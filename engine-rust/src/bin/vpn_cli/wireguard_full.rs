@@ -54,7 +54,7 @@ impl Profile {
 #[derive(Deserialize)]
 struct Rule {
     priority: u32,
-    dst: Option<Ipv4Addr>,
+    dst: Option<String>,
     table: Option<String>,
     protocol: Option<String>,
 }
@@ -255,27 +255,38 @@ pub(super) fn install(ownership: &Ownership, alias: &str, profile: &Profile) -> 
 pub(super) fn restore(ownership: &Ownership, alias: &str, profile: &Profile) -> Result<()> {
     match firewall_owner(ownership, alias)? {
         None => return ownership.remove_interfaces(alias),
-        Some(false) => bail!("WireGuard full-tunnel firewall ownership changed"),
+        Some(false) => {
+            ownership.remove_interfaces(alias)?;
+            bail!("WireGuard full-tunnel firewall ownership changed");
+        }
         Some(true) => {}
     }
     if let Some(link) = ownership.link_state(&ownership.name)? {
         if link.ifalias.as_deref() != Some(alias) {
             bail!("WireGuard interface ownership changed before restoring DNS");
         }
-        run(
+        if let Err(error) = run(
             ownership
                 .command("resolvectl")
                 .args(["revert", &ownership.name]),
             None,
-        )?;
+        ) {
+            // Deleting the link discards its resolver state even if the
+            // resolver has stopped or already forgotten the link.
+            eprintln!("vpn-cli: could not revert link DNS before removing the interface: {error}");
+        }
     }
     let bypass = profile.bypass();
     for rule in read_rules(ownership)? {
         if rule.protocol.as_deref() != Some(PROTOCOL) {
             continue;
         }
-        match (rule.priority, rule.dst, rule.table.as_deref()) {
-            (1101, None, Some(ROUTES)) => {
+        let address = rule
+            .dst
+            .as_deref()
+            .and_then(|value| value.parse::<Ipv4Addr>().ok());
+        match (rule.priority, address, rule.table.as_deref()) {
+            (1101, None, Some(ROUTES)) if rule.dst.is_none() => {
                 run(
                     ownership.command("ip").args([
                         "-4",

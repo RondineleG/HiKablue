@@ -1,9 +1,9 @@
 # Debian deployment and rollback runbook
 
-This directory automates the **isolated laboratory** deployment shape for
-milestone 5. It installs versioned binaries, systemd units, and editable
-sample configuration. It does not route real traffic, configure NAT, start
-services, issue certificates, or generate private keys.
+This directory installs versioned binaries, systemd units, and editable
+sample configuration for the TUN/UDP laboratory and the WireGuard profile.
+The installer copies files and ends before service startup. Operators
+provision credentials and explicitly select which service to start.
 
 ## Contents
 
@@ -372,6 +372,8 @@ sudo systemctl start hikablue-wireguard.service
 ```
 
 The service runs under the existing agent account with `CAP_NET_ADMIN`.
+It stages the decrypted WireGuard key in its private `/run` directory with
+mode `0600`. systemd removes that directory when the service stops.
 The lab agent and the WireGuard service use separate systemd units. Select
 one for the node. Apply the same explicit stop, install, and start sequence
 for upgrade or rollback. To test both releases, run the following command

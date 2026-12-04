@@ -67,4 +67,11 @@ Name branches `feat/<slug>` for additive work and `fix/<slug>` for bug fixes. Us
   The Rust CLI generates WireGuard keys locally and installs one explicit
   private IPv4 route. C# leases addresses and distributes public key material
   only. `tests/lab/session-e2e.sh --wireguard` verifies two clients, HTTP,
-  and targeted revocation. Full tunneling remains separate acceptance work.
+  and targeted revocation.
+- **WireGuard full IPv4 profile verified in the isolated network lab.**
+  `tests/lab/session-e2e.sh --wireguard-full` covers routing, DNS and IPv6
+  filtering, scoped NAT and MSS, and recovery after an abrupt exit. The
+  dedicated Debian unit, signed user access tokens, and per-node IPv4 pools
+  are documented in [Chapter 7](book/en/ch07-full-tunnel-operation.md).
+  Acceptance on the intended deployment networks requires an approved
+  test there.

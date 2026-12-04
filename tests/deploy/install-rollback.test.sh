@@ -40,6 +40,7 @@ r2="$tmp/release-v2"
 root="$tmp/root"
 make_release "$r1" v1 first
 make_release "$r2" v2 second
+printf '[Unit]\n# WireGuard profile\n' >"$r2/systemd/hikablue-wireguard.service"
 chmod -R go-rwx "$r1"
 
 (umask 077; bash "$repo_root/deploy/debian/install.sh" --release "$r1" --root "$root" --no-systemctl >/dev/null)
@@ -113,7 +114,19 @@ for unit in "$r1"/systemd/*.service; do
     cmp "$unit" "$systemd_dir/${unit##*/}"
     [ "$(stat -c %a "$systemd_dir/${unit##*/}")" = 644 ]
 done
+[ ! -e "$systemd_dir/hikablue-wireguard.service" ] || {
+    echo "FAIL: rollback to a release without WireGuard left its unit installed" >&2
+    exit 1
+}
 [ "$(cat "$root/etc/hikablue/engine.env")" = '# operator edit' ]
+
+bash "$repo_root/deploy/debian/rollback.sh" --root "$root" --no-systemctl >/dev/null
+assert_link "$root/opt/hikablue/current" releases/v2
+cmp "$r2/systemd/hikablue-wireguard.service" "$systemd_dir/hikablue-wireguard.service"
+printf '[Unit]\n# Installer-independent service\n' >"$systemd_dir/hikablue-wireguard.service"
+bash "$repo_root/deploy/debian/rollback.sh" --root "$root" --no-systemctl >/dev/null
+assert_link "$root/opt/hikablue/current" releases/v1
+grep -Fq '# Installer-independent service' "$systemd_dir/hikablue-wireguard.service"
 
 if bash "$repo_root/deploy/debian/install.sh" --release "$tmp/missing" --root "$root" --no-systemctl >/dev/null 2>&1; then
     echo "FAIL: missing release accepted" >&2

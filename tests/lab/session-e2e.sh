@@ -1050,15 +1050,26 @@ else
         echo "  OBSERVED: RevokePeer was sent; gRPC was interrupted before application/ACK was proven"
     fi
     sleep 0.5
-    STATUS=$(session_status "$A_ID" alice "$A_TOKEN")
-    LEASES=$(lease_count "$A_ID")
     if [ "$MODE" = drop ]; then
+        STATUS=$(session_status "$A_ID" alice "$A_TOKEN")
+        LEASES=$(lease_count "$A_ID")
         [ "$STATUS" = revoking ] || fail "drop scenario: A is $STATUS before reconciliation, expected revoking"
         [ "$LEASES" = 1 ] || fail "drop scenario: A lease count is $LEASES before ACK, expected 1"
         echo "  OBSERVED: command was sent, lease remains reserved until node ACK"
     else
+        # A fenced ACK commits status, the outbox row, and lease removal
+        # together. Read them from the same PostgreSQL snapshot.
+        IFS='|' read -r STATUS LEASES ACKED < <(psql_lab "
+            select lower(s.status),
+                (select count(*) from ip_leases where session_id = s.session_id),
+                exists (
+                    select 1 from outbox where command_type='RevokePeer' and status='acked'
+                      and payload->>'session_id' = s.session_id::text)
+            from sessions s where s.session_id='$A_ID'")
         [ "$STATUS" = revoking ] || [ "$STATUS" = revoked ] || fail "unexpected A status $STATUS during revocation"
-        [ "$LEASES" = 1 ] || [ "$STATUS" = revoked ] || fail "A lease released before node confirmation"
+        if [ "$LEASES" = 0 ] && { [ "$STATUS" != revoked ] || [ "$ACKED" != t ]; }; then
+            fail "A lease released before node confirmation"
+        fi
     fi
 
     if [ "$MODE" != drop ] && curl_client "$NS_A" >/dev/null; then
@@ -1127,4 +1138,5 @@ if [ "$MODE" = wireguard ]; then
 else
     "$AGENT" --metrics-sock "$RUN_DIR/server-metrics.sock" | tee "$RUN_DIR/server-metrics.json"
 fi
-echo "session-e2e ($MODE): PASS"
+scenario=${1:-normal}
+echo "session-e2e (${scenario#--}): PASS"

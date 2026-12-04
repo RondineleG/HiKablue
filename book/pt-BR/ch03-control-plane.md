@@ -20,8 +20,8 @@ memória.
 > *somente de laboratório* — nunca promovida. A propriedade de sessões
 > combina o cabeçalho de laboratório `X-Subject` com uma capability de
 > bootstrap por sessão; um token administrativo segue disponível para
-> operadores. A autenticação real de usuários fica para o marco de contas
-> de usuário.
+> operadores. O [capítulo 7](ch07-full-tunnel-operation.md) cobre o perfil
+> autenticado do WireGuard.
 
 ## Primeiro o contrato: `NodeChannel`
 

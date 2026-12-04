@@ -17,8 +17,8 @@ then the memory.
 > (`.agc/RULES.md` LAB-01). The CA under `tests/lab/pki/` is generated
 > locally by `gen-lab-pki.sh` and is *lab-only* — never promoted. Session
 > ownership pairs the lab `X-Subject` header with a per-session bootstrap
-> capability; an admin token remains available for operators. Real user
-> authentication is deferred to the user-accounts milestone.
+> capability; an admin token remains available for operators. The
+> authenticated WireGuard profile is covered in [Chapter 7](ch07-full-tunnel-operation.md).
 
 ## The contract comes first: `NodeChannel`
 

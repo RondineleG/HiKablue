@@ -54,8 +54,8 @@ VpnControl__UserAuthentication__Enabled=true
 VpnControl__UserAuthentication__Authority=https://identity.example.test
 VpnControl__UserAuthentication__Audience=hikablue-api
 VpnControl__UserAuthentication__RequiredScope=vpn.sessions
-VpnControl__NodePools__exit-east=10.80.1.0/24
-VpnControl__NodePools__exit-west=10.80.2.0/24
+VpnControl__NodePools__exit_east=10.80.1.0/24
+VpnControl__NodePools__exit_west=10.80.2.0/24
 ```
 
 Issue a token through the organization's identity provider, store it in a
@@ -66,7 +66,7 @@ authenticated profile accepts WireGuard sessions only. Node certificates
 still authenticate gRPC registration.
 
 Node pools must be canonical, non-overlapping IPv4 prefixes. The first
-usable address is the gateway. For example, `exit-east` configures
+usable address is the gateway. For example, `exit_east` configures
 `10.80.1.1/24` on its WireGuard interface and registers that exact address
 and prefix over mTLS. Drain conflicting leases before changing its pool.
 Loopback remains the application listener. Expose only the intended REST

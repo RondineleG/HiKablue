@@ -679,8 +679,8 @@ repository.
   isolated Debian 13 lab. The packaged upgrade and rollback
   with systemd running the services also passed on a separate Debian 13 QEMU VM.
   [VM procedure](../../deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd)
-- `vpn-cli` and raw UDP remain isolated-lab tools; production client
-  authentication and production traffic are not supported.
+- This chapter's TUN/UDP profile serves the isolated laboratory. The
+  authenticated WireGuard profile and packaged service are in [Chapter 7](ch07-full-tunnel-operation.md).
 - Milestone 6 starts with WireGuard and private IPv4 split tunneling.
   DNS, default-route rollback, IPv6 policy, NAT and MSS clamping belong
   to full-tunnel verification. [Remaining work](../../vpn-debian-specification.md#remaining-work)

@@ -687,8 +687,8 @@ repositório.
   com os serviços gerenciados pelo systemd também passaram em uma VM
   Debian 13 separada no QEMU.
   [Procedimento em VM](../../deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd)
-- `vpn-cli` e UDP bruto continuam sendo ferramentas de laboratório; não há
-  suporte a autenticação de cliente ou tráfego de produção.
+- O perfil TUN/UDP deste capítulo serve ao laboratório isolado. O
+  [capítulo 7](ch07-full-tunnel-operation.md) cobre a autenticação e o serviço WireGuard.
 - O Marco 6 começa com WireGuard e túnel dividido IPv4 privado.
   DNS, reversão da rota padrão, política IPv6, NAT e ajuste de MSS
   ficam para a verificação do túnel completo.
