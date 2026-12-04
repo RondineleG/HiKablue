@@ -786,6 +786,7 @@ if [ "$MODE" = wireguard ]; then
     echo "  OBSERVED: two WireGuard handshakes and HTTP with public-key-only provisioning"
     if [ "$WG_FULL" = 1 ]; then
         full_verify
+        full_verify_roaming
         full_verify_mtu
     fi
     verify_wireguard_override
