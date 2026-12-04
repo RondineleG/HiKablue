@@ -611,7 +611,7 @@ mod tests {
             matches!(mismatched.bearer(None).await, Err(CredentialError::Permanent(error)) if error.to_string().contains("different control API"))
         );
         let mut tokens = load_tokens(&path).unwrap();
-        tokens.refresh_token = "revoked-refresh".into();
+        tokens.refresh_token = Uuid::new_v4().to_string();
         tokens.refresh_at = 0;
         save_tokens(&path, &tokens).unwrap();
         assert!(
