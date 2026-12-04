@@ -160,8 +160,10 @@ admin_session_state() {
 prime_wireguard_session_api() {
     local key body id
     key=$(wg genkey | wg pubkey)
-    body=$(jq -cn --arg key "$key" +        '{nodeId:"exit-node",transport:"wireguard",peerPublicKey:$key,ttlSeconds:180}')
-    id=$(api --max-time 90 -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" +        -H 'X-Subject: fixture-warmup' -H 'Content-Type: application/json' +        -d "$body" "$url/v1/sessions" | jq -er '.data.sessionId')
+    body=$(jq -cn --arg key "$key" '{nodeId:"exit-node",transport:"wireguard",peerPublicKey:$key,ttlSeconds:180}')
+    local headers=(-H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)"
+        -H 'X-Subject: fixture-warmup' -H 'Content-Type: application/json')
+    id=$(api --max-time 90 "${headers[@]}" -d "$body" "$url/v1/sessions" | jq -er '.data.sessionId')
     wait_for admin_session_state "$id" active
     api -X DELETE -H "@$work/admin.headers" "$url/v1/sessions/$id" >/dev/null
     wait_for admin_session_state "$id" revoked

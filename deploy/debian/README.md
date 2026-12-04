@@ -383,6 +383,11 @@ in a fresh Debian systemd VM with its external network disconnected.
 sudo bash tests/deploy/systemd-upgrade.test.sh --wireguard /path/to/release-v1 /path/to/release-v2
 ```
 
+An isolated Debian 13 QEMU VM passed install at `7472d954eff8`, upgrade
+to `4ef40c4539ed`, and rollback to `7472d954eff8`. Each phase verified
+the service capability and runtime key mode, node registration, HTTP
+over WireGuard, confirmed revocation, and cleanup on shutdown.
+
 The full-tunnel client requires `systemd-resolved` using its
 `127.0.0.53` DNS stub, and uses `--wireguard-full --wireguard-dns
 ADDRESS --wireguard-probe ADDRESS:PORT`. The probe and resolver should

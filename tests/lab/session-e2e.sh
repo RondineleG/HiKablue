@@ -346,6 +346,7 @@ start_agent() {
         -node-id exit-node -state-dir "$RUN_DIR/agent-state")
     if [ "$MODE" = wireguard ]; then
         wg genkey > "$RUN_DIR/node-wireguard.key"
+        rm -f "$RUN_DIR/wireguard-agent.pid"
         if [ "$WG_FORWARDING" = 1 ]; then
             flags+=(-wireguard-egress "$SVC_HOST_IF")
         fi
@@ -788,6 +789,9 @@ if [ "$MODE" = wireguard ]; then
         full_verify_mtu
     fi
     verify_wireguard_override
+    if [ "$WG_FULL" = 1 ]; then
+        full_verify_backend_refresh
+    fi
 fi
 
 if [ "$REKEY_A" = 1 ]; then

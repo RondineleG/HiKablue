@@ -677,6 +677,11 @@ async fn supervise(
         };
         let is_active = view.status == "active";
         if !is_active {
+            if view.status == "pending" && args.wireguard_full && running.is_some() {
+                // Keep the firewall, routing and DNS in place during
+                // reprovisioning. A pending session cannot become a bypass.
+                continue;
+            }
             if let Some(engine) = running.take() {
                 if let Err(error) = stop_tunnel(engine).await {
                     break Err(error);
@@ -712,6 +717,30 @@ async fn supervise(
             }
             EpochDecision::Unchanged => continue,
             EpochDecision::New => {
+                if let (true, Some(ClientTunnel::WireGuard(link)), Some(runtime)) =
+                    (args.wireguard_full, running.as_mut(), wireguard)
+                {
+                    let updated = (|| {
+                        let peer = view
+                            .wire_guard
+                            .as_ref()
+                            .filter(|_| view.transport.as_deref() == Some("wireguard"))
+                            .context("session omitted WireGuard details during reprovisioning")?;
+                        wireguard::validate_peer(peer, args.remote)?;
+                        link.refresh_full_peer(&runtime.keys, peer)
+                    })();
+                    if let Err(error) = updated {
+                        break Err(error);
+                    }
+                    println!(
+                        "vpn-cli: session {} provisioned at epoch {epoch} (WireGuard interface {})",
+                        info.session_id, args.tun_name
+                    );
+                    probe_state = None;
+                    probe_after = Instant::now();
+                    installed_generation = Some((backend_instance_id, epoch));
+                    continue;
+                }
                 if let Some(engine) = running.take() {
                     if let Err(error) = stop_tunnel(engine).await {
                         break Err(error);

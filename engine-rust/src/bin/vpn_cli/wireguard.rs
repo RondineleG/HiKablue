@@ -280,6 +280,7 @@ fn staging_name(value: &str) -> Result<String> {
 pub(super) struct Link {
     ownership: Arc<Ownership>,
     record: Record,
+    peer_key: Option<String>,
     installed: bool,
 }
 
@@ -312,6 +313,7 @@ impl Link {
                 alias,
                 full: full_profile,
             },
+            peer_key: None,
             installed: false,
         };
         let staging = staging_name(&link.record.alias)?;
@@ -336,21 +338,7 @@ impl Link {
             ]),
             None,
         )?;
-        run(
-            ownership.command("wg").args([
-                "set",
-                name,
-                "private-key",
-                "/dev/stdin",
-                "peer",
-                &peer.public_key,
-                "endpoint",
-                &peer.endpoint.to_string(),
-                "allowed-ips",
-                &allowed_ips,
-            ]),
-            Some(&pair.private),
-        )?;
+        link.configure_peer(pair, peer, &allowed_ips)?;
         run(
             ownership.command("ip").args([
                 "address",
@@ -384,6 +372,31 @@ impl Link {
             )?;
         }
         Ok(link)
+    }
+
+    fn configure_peer(&mut self, pair: &KeyPair, peer: &Peer, allowed_ips: &str) -> Result<()> {
+        let mut command = self.ownership.command("wg");
+        command.args(["set", &self.ownership.name, "private-key", "/dev/stdin"]);
+        if let Some(previous) = &self.peer_key {
+            if previous != &peer.public_key {
+                command.args(["peer", previous, "remove"]);
+            }
+        }
+        command.args([
+            "peer",
+            &peer.public_key,
+            "endpoint",
+            &peer.endpoint.to_string(),
+            "allowed-ips",
+            allowed_ips,
+        ]);
+        run(&mut command, Some(&pair.private))?;
+        self.peer_key = Some(peer.public_key.clone());
+        Ok(())
+    }
+
+    pub(super) fn refresh_full_peer(&mut self, pair: &KeyPair, peer: &Peer) -> Result<()> {
+        self.configure_peer(pair, peer, "0.0.0.0/0")
     }
 
     pub(super) fn stop(&mut self) -> Result<()> {

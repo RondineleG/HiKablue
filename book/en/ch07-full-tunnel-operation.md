@@ -41,6 +41,10 @@ The client adds existing, more specific DNS suffixes as routing domains
 on the tunnel link. It keeps the original links' DNS settings intact for
 recovery.
 
+During backend recovery, a provisioned full-tunnel client keeps its
+interface, routing rules, DNS, and firewall. After a fresh ACK, the client
+updates the WireGuard peer on that same interface.
+
 Use an isolated Debian lab with the normal [session prerequisites](../../tests/lab/session-e2e.md#prerequisites), `nftables`, `systemd-resolved`, `dbus`, `dnsutils`, `dnsmasq-base`, and `iperf3`.
 
 ```bash
@@ -73,6 +77,10 @@ In the isolated lab, predict what happens to a direct query to the original unde
 The isolated Debian 13 network test passed IPv4 routing, DNS, IPv6
 filtering, peer isolation, a 4 MiB TCP transfer in each direction with
 ICMP filtered, the UDP MTU boundary, and recovery after a forced exit.
+The client also updated the peer in place after a node restart. On a
+separate Debian 13 QEMU VM, systemd passed installation, upgrade, and
+rollback of the packaged WireGuard service. Each phase carried HTTP,
+confirmed revocation, and cleaned up the service's resources.
 
 ## Revisions
 

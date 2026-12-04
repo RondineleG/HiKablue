@@ -41,6 +41,10 @@ El cliente añade los sufijos DNS específicos existentes como dominios de
 enrutamiento del túnel. Conserva la configuración DNS de los enlaces
 originales para la recuperación.
 
+Durante la recuperación del nodo, un cliente con túnel completo ya
+aprovisionado mantiene la interfaz, las rutas, el DNS y el cortafuegos.
+Después de recibir el nuevo ACK actualiza el par en la misma interfaz.
+
 En un laboratorio Debian aislado, instala los [requisitos de sesión](../../tests/lab/session-e2e.md#prerequisites), `nftables`, `systemd-resolved`, `dbus`, `dnsutils`, `dnsmasq-base` e `iperf3`.
 
 ```bash
@@ -73,6 +77,10 @@ Predice qué ocurre al consultar directamente el DNS original durante el túnel 
 La prueba de red Debian 13 aislada comprobó rutas IPv4, DNS, el filtro
 IPv6, el aislamiento entre pares, 4 MiB por TCP en cada sentido con ICMP
 filtrado, el límite MTU para UDP y la recuperación tras un cierre forzado.
+El cliente también actualizó el par en la misma interfaz tras reiniciar
+el nodo. En otra VM Debian 13 con QEMU, systemd completó la instalación,
+actualización y reversión del servicio WireGuard empaquetado. Cada fase
+transportó HTTP, confirmó la revocación y limpió los recursos del servicio.
 
 ## Revisiones
 

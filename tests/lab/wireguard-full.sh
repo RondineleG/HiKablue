@@ -255,6 +255,37 @@ full_verify_restored() {
     echo "  OBSERVED: original routing, DNS and IPv6 worked after full-tunnel cleanup"
 }
 
+full_epoch_applied() {
+    local previous_epoch=$1 current_epoch
+    current_epoch=$(session_epoch "$A_ID" alice "$A_TOKEN")
+    [ "$current_epoch" -gt "$previous_epoch" ] &&
+        grep -Fq "vpn-cli: session $A_ID provisioned at epoch $current_epoch " "$RUN_DIR/client-a-cli.log"
+}
+
+full_verify_backend_refresh() {
+    local original_alias original_peer previous_epoch
+    original_alias=$(lab_as_root ip -n "$NS_A" -j link show dev tun0 | jq -er '.[0].ifalias')
+    original_peer=$(lab_as_root ip netns exec "$NS_A" wg show tun0 peers)
+    previous_epoch=$(session_epoch "$A_ID" alice "$A_TOKEN")
+    stop_root_owned_pid "$WG_AGENT_PID" TERM || fail "the original WireGuard backend did not stop"
+    if full_client_namespace stub dig +tries=1 +time=1 @192.168.50.1 svc.hikablue.test >/dev/null 2>&1; then
+        fail "the full tunnel leaked DNS during the backend outage"
+    fi
+    start_agent "$TARGET_PORT" "$RUN_DIR/agent-wireguard-refreshed.log"
+    wait_for 35 full_epoch_applied "$previous_epoch" ||
+        fail "client A did not update after backend replacement"
+    wait_for 15 curl_client "$NS_A" || fail "A did not regain HTTP after backend replacement"
+    wait_for 15 curl_client "$NS_B" || fail "B did not regain HTTP after backend replacement"
+    [ "$(lab_as_root ip -n "$NS_A" -j link show dev tun0 | jq -er '.[0].ifalias')" = "$original_alias" ] ||
+        fail "the full tunnel replaced its interface while the backend recovered"
+    [ "$(lab_as_root ip netns exec "$NS_A" wg show tun0 peers)" != "$original_peer" ] ||
+        fail "A retained the old backend WireGuard key"
+    if full_client_namespace stub dig +tries=1 +time=1 @192.168.50.1 svc.hikablue.test >/dev/null 2>&1; then
+        fail "the full tunnel leaked DNS after backend recovery"
+    fi
+    echo "  OBSERVED: the full client updated its peer in place and kept the underlay DNS block"
+}
+
 full_verify_crash_recovery() {
     local tag=full-crash info="$RUN_DIR/full-crash-session-info.json" initial_id new_id manager alias
     start_client_supervisor "$NS_A" crash-client "$tag"
