@@ -1,6 +1,5 @@
-# agent-go build helpers. The Go toolchain is pinned to go1.18.x
-# (agent-go/.go-version), so protoc-gen-go is pinned to v1.28.1 — the last
-# release that still supports Go 1.18 runtimes.
+# agent-go build helpers. See .go-version and ../proto/README.md for the
+# Go toolchain and the independent protobuf generator versions.
 
 PROTO_DIR   := ../proto
 GEN_DIR     := gen/edge/v1
