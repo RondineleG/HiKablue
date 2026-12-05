@@ -58,10 +58,11 @@ VpnControl__NodePools__exit_east=10.80.1.0/24
 VpnControl__NodePools__exit_west=10.80.2.0/24
 ```
 
-Issue a token through the organization's identity provider, store it in a
-private file, and pass the file to `vpn-cli --access-token-file`. The API
-uses the validated token's `sub` claim as session owner and continues to
-require the session capability for owner reads and revocations. The
+Use `vpn-cli login` with an identity provider that supports device authorization
+and refresh grants. Supply `--oidc-token-file` to the session command to use
+the cached login and renew the bearer. `--access-token-file` also accepts a
+token issued externally. The API uses the validated token's `sub` claim as
+session owner and requires the session capability for owner reads and revocations. The
 authenticated profile accepts WireGuard sessions only. Node certificates
 still authenticate gRPC registration.
 
@@ -72,6 +73,11 @@ and prefix over mTLS. Drain conflicting leases before changing its pool.
 Loopback remains the application listener. Expose only the intended REST
 routes through a TLS entry point, and preserve client certificates on
 the node's gRPC connection.
+
+The operations page and per-owner quota are optional. Enable the page at
+`/operations` with `VpnControl__OperationsDashboardEnabled=true`. Set
+`VpnControl__MaxConcurrentSessionsPerOwner` to a positive limit across all
+nodes. See the [Debian settings](../deploy/debian/README.md#operations-dashboard-and-owner-quota).
 
 **Security:** the heartbeat endpoint is **lab-only** and answers only to a
 **shared secret**: every request must carry `X-Heartbeat-Token`, configured

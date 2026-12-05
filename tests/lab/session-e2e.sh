@@ -16,6 +16,7 @@
 #   tests/lab/session-e2e.sh --wireguard        IPv4 split tunnel with kernel WireGuard
 #   tests/lab/session-e2e.sh --wireguard-forwarding  WireGuard egress rules and NAT
 #   tests/lab/session-e2e.sh --wireguard-full        WireGuard routing, DNS, IPv6 and recovery
+#   tests/lab/session-e2e.sh --wireguard-oidc        signed device login and bearer renewal
 #   tests/lab/session-e2e.sh --drop             gRPC interruption/reconciliation
 #   tests/lab/session-e2e.sh --expire-restart   local expiry across agent restart
 #   tests/lab/session-e2e.sh --engine-restart   same-session client rekey
@@ -33,19 +34,25 @@ SUPERVISE_A=0
 REKEY_A=0
 WG_FORWARDING=0
 WG_FULL=0
+WG_OIDC=0
 case "${1:-normal}" in
     normal|--normal) MODE=normal ;;
     --two-cli|--wireguard) MODE=${1#--}; SUPERVISE_A=1 ;;
     --wireguard-forwarding) MODE=wireguard; SUPERVISE_A=1; WG_FORWARDING=1 ;;
     --wireguard-full) MODE=wireguard; SUPERVISE_A=1; WG_FORWARDING=1; WG_FULL=1 ;;
+    --wireguard-oidc) MODE=wireguard; WG_OIDC=1 ;;
     --drop) MODE=drop ;;
     --expire-restart) MODE=expire-restart ;;
     --engine-restart|--database-restore) MODE=${1#--}; SUPERVISE_A=1; REKEY_A=1 ;;
-    *) echo "usage: $0 [--two-cli|--wireguard|--wireguard-forwarding|--wireguard-full|--drop|--expire-restart|--engine-restart|--database-restore]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--two-cli|--wireguard|--wireguard-forwarding|--wireguard-full|--wireguard-oidc|--drop|--expire-restart|--engine-restart|--database-restore]" >&2; exit 2 ;;
 esac
 if [ "$MODE" = wireguard ] && ! command -v wg >/dev/null; then
     echo "wireguard-tools and kernel WireGuard support are required" >&2
     exit 1
+fi
+if [ "$WG_OIDC" = 1 ]; then
+    # shellcheck source=tests/lab/wireguard-oidc.sh
+    . tests/lab/wireguard-oidc.sh
 fi
 if [ "$WG_FULL" = 1 ]; then
     for tool in resolvectl dbus-daemon dnsmasq dig iperf3 unshare; do
@@ -152,6 +159,7 @@ fail() {
 }
 
 cleanup() {
+    if [ "$WG_OIDC" = 1 ]; then stop_oidc_issuer; fi
     kill_user_pid "$PROXY_PID"
     kill_user_pid "$BLOOP_PID"
     kill_user_pid "$AGENT_PID"
@@ -276,6 +284,8 @@ lab_register_root_pid "$HTTP_PID" "$RUN_DIR"
 wait_for 20 lab_as_root ip netns exec "$NS_SVC" curl --noproxy '*' --connect-timeout 1 --max-time 2 \
     -fsS http://10.80.1.100:8080/ || { tail -30 "$RUN_DIR/http.log" >&2; fail "HTTP service did not become ready"; }
 
+control_settings=()
+
 start_control() {
     local log_file=$1
     (
@@ -292,7 +302,7 @@ start_control() {
             VpnControl__OutboxDispatchMs=100 \
             VpnControl__ReaperIntervalMs=200 \
             VpnControl__SessionTtlSeconds=180 \
-            exec dotnet bin/Debug/net10.0/VpnControl.dll
+            exec env "${control_settings[@]}" dotnet bin/Debug/net10.0/VpnControl.dll
     ) >"$log_file" 2>&1 &
     CTRL_PID=$!
     wait_for 20 curl --cacert "$RUN_DIR/pki/ca/ca.crt" -sf "$CTRL_URL/health/ready" \
@@ -300,6 +310,7 @@ start_control() {
 }
 
 log "control plane"
+if [ "$WG_OIDC" = 1 ]; then start_oidc_issuer; fi
 start_control "$CTRL_LOG"
 
 start_exit_engine() {
@@ -691,6 +702,11 @@ if curl_client "$NS_A" >/dev/null; then
 fi
 echo "  OBSERVED: direct path is inaccessible"
 
+if [ "$WG_OIDC" = 1 ]; then
+    verify_wireguard_oidc
+    exit 0
+fi
+
 log "provision and supervise sessions A and B"
 if [ "$SUPERVISE_A" = 1 ]; then
     start_client_supervisor "$NS_A" alice client-a
@@ -786,6 +802,7 @@ if [ "$MODE" = wireguard ]; then
     echo "  OBSERVED: two WireGuard handshakes and HTTP with public-key-only provisioning"
     if [ "$WG_FULL" = 1 ]; then
         full_verify
+        full_verify_roaming
         full_verify_mtu
     fi
     verify_wireguard_override

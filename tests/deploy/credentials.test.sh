@@ -119,4 +119,12 @@ for name in lab-ca.crt node.crt node.key wireguard.key; do
 done
 [ ! -e "$wireguard/connection-string" ]
 
+printf 'localhost:5432:database:user:synthetic-passphrase\n' >"$tmp/source/pgpass"
+chmod 0600 "$tmp/source/pgpass"
+bash "$repo_root/deploy/debian/provision-credentials.sh" \
+    --role backup --source-dir "$tmp/source" --root "$tmp/root" >/dev/null
+backup="$tmp/root/etc/hikablue/credentials/backup/current"
+[ "$(cat "$backup/pgpass")" = 'encrypted:pgpass' ]
+[ "$(stat -c %a "$backup/pgpass")" = 600 ]
+
 echo "PASS: credentials are encrypted, rotated atomically, and safely rolled back"

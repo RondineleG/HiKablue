@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HiKablue Operations</title>
+  <link rel="stylesheet" href="/operations/dashboard.css">
+  <script src="/operations/dashboard.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="brand">HiKablue</span>
+      <h1>VPN operations</h1>
+    </header>
+    <form id="unlock">
+      <label for="credential">Administrator token</label>
+      <div class="controls">
+        <input id="credential" type="password" autocomplete="off" required>
+        <button>Connect</button>
+      </div>
+    </form>
+    <div id="toolbar" class="controls" hidden>
+      <button id="refresh">Refresh</button>
+      <button id="lock" class="quiet">Disconnect</button>
+    </div>
+    <p id="status" role="status" aria-live="polite"></p>
+    <section id="overview" hidden>
+      <h2>Nodes</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Node</th><th>Health</th><th>Peers</th><th>Received</th><th>Sent</th><th>Last seen</th></tr></thead>
+          <tbody id="nodes"></tbody>
+        </table>
+      </div>
+      <h2>Live sessions</h2>
+      <p id="limit" hidden>Showing the 100 most recent live sessions.</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Session</th><th>Node</th><th>Status</th><th>Address</th><th>Expires</th><th>Action</th></tr></thead>
+          <tbody id="sessions"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

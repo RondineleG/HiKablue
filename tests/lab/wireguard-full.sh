@@ -29,6 +29,9 @@ full_client_namespace() {
 
 full_prepare() {
     local original_gateway=192.168.50.254
+    : "${HIKABLUE_MIN_TCP_MBIT:=5}" "${HIKABLUE_MAX_ROAM_MS:=15000}"
+    [[ "$HIKABLUE_MIN_TCP_MBIT" =~ ^[1-9][0-9]{0,5}$ && "$HIKABLUE_MAX_ROAM_MS" =~ ^[1-9][0-9]{0,5}$ ]] ||
+        fail "performance thresholds must be positive integers"
     lab_as_root ip -n "$NS_A" -4 route add default via "$original_gateway" dev "$A_PEER_IF"
     lab_as_root ip netns exec "$NS_A" nft add table inet hk_lab_client_unrelated
     lab_as_root ip -n "$NS_A" -6 addr add fd29:ab::2/64 dev "$A_PEER_IF" nodad
@@ -174,7 +177,51 @@ full_verify() {
     echo "  OBSERVED: default routing, original control/UDP paths, DNS in tunnel, underlay DNS and IPv6 blocked"
 }
 
+full_clock_ms() {
+    python3 -c 'import time; print(time.monotonic_ns() // 1_000_000)'
+}
+
+full_verify_roaming() {
+    local secondary="hkm4a1$RUN_TAG" secondary_host="hkm4vr$RUN_TAG" peer epoch initial_alias
+    local started elapsed
+    peer=$(lab_as_root ip netns exec "$NS_A" wg show tun0 public-key)
+    epoch=$(session_epoch "$A_ID" alice "$A_TOKEN")
+    initial_alias=$(lab_as_root ip -n "$NS_A" -j link show dev tun0 | jq -er '.[0].ifalias')
+    lab_as_root ip -n "$NS_EXIT" addr add 192.168.51.1/24 dev "$BR_IF"
+    make_client_link "$NS_A" "$secondary_host" "$secondary" 192.168.51.2
+    started=$(full_clock_ms)
+    lab_as_root ip -n "$NS_A" link set "$A_PEER_IF" down
+    lab_as_root ip -n "$NS_A" -4 route replace default via 192.168.51.1 dev "$secondary"
+    wait_for_tenths "$(( (HIKABLUE_MAX_ROAM_MS + 99) / 100 ))" curl_client_fast "$NS_A" ||
+        fail "the tunnel did not carry HTTP after the underlay changed"
+    elapsed=$(( $(full_clock_ms) - started ))
+    [ "$elapsed" -le "$HIKABLUE_MAX_ROAM_MS" ] || fail "roaming took ${elapsed}ms, above the ${HIKABLUE_MAX_ROAM_MS}ms target"
+    lab_as_root ip netns exec "$NS_EXIT" wg show hkwg0 endpoints |
+        awk -v key="$peer" '$1 == key && $2 ~ /^192\.168\.51\.2:/ {roamed = 1} END {exit !roamed}' ||
+        fail "the exit did not learn the new authenticated peer endpoint"
+    [ "$(session_epoch "$A_ID" alice "$A_TOKEN")" = "$epoch" ] &&
+        session_is_active "$A_ID" alice "$A_TOKEN" &&
+        [ "$(lab_as_root ip -n "$NS_A" -j link show dev tun0 | jq -er '.[0].ifalias')" = "$initial_alias" ] &&
+        lab_as_root ip -n "$NS_A" -4 addr show dev tun0 | grep -Fq "$A_IP/32" ||
+        fail "roaming replaced the session, lease, or tunnel interface"
+    [ "$(curl_client "$NS_B")" = hikablue-m4-ok ] || fail "B lost HTTP while A roamed"
+    if full_client_namespace stub dig +tries=1 +time=1 @192.168.50.1 svc.hikablue.test >/dev/null 2>&1; then
+        fail "the alternate underlay allowed direct DNS"
+    fi
+    [ "$(full_client_namespace stub dig +short +tries=1 +time=2 svc.hikablue.test)" = 10.80.1.100 ] ||
+        fail "the tunnel resolver stopped serving DNS after roaming"
+    lab_as_root ip -n "$NS_A" link set "$A_PEER_IF" up
+    lab_as_root ip -n "$NS_A" -6 addr replace fd29:ab::2/64 dev "$A_PEER_IF" nodad
+    lab_as_root ip -n "$NS_A" -4 route replace default via 192.168.50.254 dev "$A_PEER_IF"
+    lab_as_root ip -n "$NS_A" link del "$secondary"
+    lab_as_root ip -n "$NS_EXIT" addr del 192.168.51.1/24 dev "$BR_IF"
+    wait_for_tenths "$(( (HIKABLUE_MAX_ROAM_MS + 99) / 100 ))" curl_client_fast "$NS_A" ||
+        fail "HTTP did not recover on the original underlay"
+    echo "  OBSERVED: roaming recovered HTTP in ${elapsed}ms (target <= ${HIKABLUE_MAX_ROAM_MS}ms) with the same session, lease, and DNS policy"
+}
+
 full_verify_mtu() {
+    local rates
     lab_as_root ip netns exec "$NS_EXIT" nft '
         create table ip hk_lab_mtu;
         add chain ip hk_lab_mtu control { type filter hook output priority filter; policy accept; };
@@ -192,6 +239,13 @@ full_verify_mtu() {
         --connect-timeout 2000 >"$RUN_DIR/full-iperf.json" || fail "bidirectional TCP transfer failed with ICMP filtered"
     jq -e '(.end.sum_sent.bytes >= 4194304) and (.end.sum_received_bidir_reverse.bytes >= 4194304)' \
         "$RUN_DIR/full-iperf.json" >/dev/null || fail "the complete TCP payload did not arrive in each direction"
+    rates=$(jq -er --argjson threshold "$HIKABLUE_MIN_TCP_MBIT" '
+        [.end.sum_received.bits_per_second, .end.sum_received_bidir_reverse.bits_per_second]
+        | map(. / 1000000)
+        | select(all(. >= $threshold))
+        | map(. * 10 | round / 10 | tostring) | join(" and ")' "$RUN_DIR/full-iperf.json") ||
+        fail "TCP throughput fell below ${HIKABLUE_MIN_TCP_MBIT} Mbit/s in at least one direction"
+    echo "  OBSERVED: TCP receiver rates were $rates Mbit/s (target >= ${HIKABLUE_MIN_TCP_MBIT} Mbit/s in each direction)"
     lab_as_root ip netns exec "$NS_EXIT" nft -j list ruleset |
         jq -e '[.nftables[] | .rule? // empty | select(.table | startswith("hk_wg_")) |
             select(any(.expr[]; has("mangle"))) |

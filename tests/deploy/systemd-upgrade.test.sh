@@ -5,12 +5,13 @@ umask 077
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 wireguard=0
-if [ "${1:-}" = --wireguard ]; then
-    wireguard=1
-    shift
-fi
+managed=0
+case "${1:-}" in
+    --wireguard) wireguard=1; shift ;;
+    --managed-client) wireguard=1; managed=1; shift ;;
+esac
 if [ "$#" -ne 2 ]; then
-    echo "usage: $0 [--wireguard] RELEASE_V1 RELEASE_V2" >&2
+    echo "usage: $0 [--wireguard|--managed-client] RELEASE_V1 RELEASE_V2" >&2
     exit 2
 fi
 if [ "$(id -u)" != 0 ] || ! systemd-detect-virt --vm --quiet ||
@@ -37,10 +38,12 @@ peer="hkp-$tag"
 db="hkvm_$tag"
 manager=""
 http_pid=""
+relay_pid=""
 namespace_owned=0
 link_owned=0
 database_owned=0
 role_owned=0
+restore_owned=0
 units=(hikablue-control.service hikablue-engine.service hikablue-agent.service)
 agent_role=node
 if [ "$wireguard" -eq 1 ]; then
@@ -51,12 +54,22 @@ fi
 cleanup() {
     local result=$?
     if [ "$result" -ne 0 ]; then
+        for log in "$work"/client-*.log; do
+            [ ! -f "$log" ] || tail -25 "$log" >&2
+        done
         for service in "${units[@]}" 'postgresql@*.service'; do
             journalctl -u "$service" -n 15 --no-pager >&2 || true
         done
     fi
+    if [ "$managed" -eq 1 ]; then
+        if [ "$result" -ne 0 ]; then
+            journalctl -u hikablue-client.service -u hikablue-backup.service -n 25 --no-pager >&2 || true
+        fi
+        systemctl stop hikablue-client.service hikablue-backup.timer hikablue-backup.service 2>/dev/null || true
+    fi
     if [ -n "$manager" ]; then kill -TERM "$manager" 2>/dev/null || true; wait "$manager" || true; fi
     if [ -n "$http_pid" ]; then kill -TERM "$http_pid" 2>/dev/null || true; wait "$http_pid" || true; fi
+    if [ -n "$relay_pid" ]; then kill -TERM "$relay_pid" 2>/dev/null || true; wait "$relay_pid" || true; fi
     systemctl stop "${units[@]}" 2>/dev/null || true
     if [ "$link_owned" -eq 1 ]; then ip link del "$veth" 2>/dev/null || true; fi
     if [ "$namespace_owned" -eq 1 ]; then ip netns del "$ns" 2>/dev/null || true; fi
@@ -64,6 +77,7 @@ cleanup() {
         sysctl -qw "net.ipv4.conf.default.forwarding=$(cat "$work/default-forwarding")" || true
     fi
     if [ "$database_owned" -eq 1 ]; then runuser -u postgres -- dropdb "$db" || true; fi
+    if [ "$restore_owned" -eq 1 ]; then runuser -u postgres -- dropdb "${db}_restored" || true; fi
     if [ "$role_owned" -eq 1 ]; then runuser -u postgres -- dropuser "$db" || true; fi
     rm -rf -- "$work"
 }
@@ -93,9 +107,24 @@ database_owned=1
 bash "$repo_root/deploy/debian/install.sh" --release "$first"
 printf 'ENGINE_BIND=192.168.57.1:51820\n' >> /etc/hikablue/engine.env
 printf 'NODE_ID=exit-node\n' >> /etc/hikablue/agent.env
+printf 'Logging__LogLevel__Microsoft=Warning\n' >> /etc/hikablue/control.env
 bash "$repo_root/tests/lab/gen-lab-pki.sh" init "$work/pki"
-bash "$repo_root/tests/lab/gen-lab-pki.sh" issue "$work/pki" exit-node
-bash "$repo_root/tests/lab/gen-lab-pki.sh" issue-server "$work/pki"
+if [ "$managed" -eq 1 ]; then
+    mkdir -p "$work/pki/nodes/exit-node" "$work/pki/server"
+    issue=/opt/hikablue/current/bin/hikablue-issue-certificates
+    issuer_args=(--ca-cert "$work/pki/ca/ca.crt" --ca-key "$work/pki/ca/ca.key" --days 1)
+    openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -subj /CN=exit-node \
+        -keyout "$work/pki/nodes/exit-node/node.key" -out "$work/node.csr"
+    "$issue" node "${issuer_args[@]}" --csr "$work/node.csr" --node-id exit-node \
+        --output "$work/pki/nodes/exit-node/node.crt"
+    openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -subj /CN=localhost \
+        -keyout "$work/pki/server/server.key" -out "$work/server.csr"
+    "$issue" server "${issuer_args[@]}" --csr "$work/server.csr" --dns localhost --ip 127.0.0.1 \
+        --ip 192.168.57.1 --output "$work/pki/server/server.crt"
+else
+    bash "$repo_root/tests/lab/gen-lab-pki.sh" issue "$work/pki" exit-node
+    bash "$repo_root/tests/lab/gen-lab-pki.sh" issue-server "$work/pki"
+fi
 mkdir "$work/control" "$work/node" "$work/www"
 install -m 0600 "$work/pki/ca/ca.crt" "$work/control/lab-ca.crt"
 install -m 0600 "$work/pki/ca/ca.crt" "$work/node/lab-ca.crt"
@@ -139,6 +168,56 @@ ip -n "$ns" link set lo up
 printf 'hikablue-systemd-ok\n' > "$work/www/index.html"
 python3 -m http.server 8080 --bind 0.0.0.0 --directory "$work/www" >"$work/http.log" 2>&1 &
 http_pid=$!
+if [ "$managed" -eq 1 ]; then
+    # Forward TLS unchanged from the isolated client's underlay to the
+    # control plane's loopback listener.
+    python3 -u - >"$work/relay.log" 2>&1 <<'PY' &
+import asyncio
+
+
+async def copy(source, target):
+    while data := await source.read(65536):
+        target.write(data)
+        await target.drain()
+    target.write_eof()
+
+
+async def relay(reader, writer):
+    upstream = None
+    try:
+        response, upstream = await asyncio.open_connection("127.0.0.1", 7443)
+        await asyncio.gather(copy(reader, upstream), copy(response, writer))
+    except OSError:
+        pass
+    finally:
+        writer.close()
+        if upstream is not None:
+            upstream.close()
+
+
+async def main():
+    server = await asyncio.start_server(relay, "192.168.57.1", 7443)
+    async with server:
+        await server.serve_forever()
+
+
+asyncio.run(main())
+PY
+    relay_pid=$!
+    mkdir /etc/systemd/system/hikablue-client.service.d
+    printf '[Service]\nNetworkNamespacePath=/run/netns/%s\n' "$ns" > /etc/systemd/system/hikablue-client.service.d/lab.conf
+    cat >/etc/hikablue/client.env <<EOF
+CONTROL_URL=https://192.168.57.1:7443
+NODE_ID=exit-node
+CA_CERT=$work/pki/ca/ca.crt
+WIREGUARD_ENDPOINT=192.168.57.1:51820
+WIREGUARD_INTERFACE=hkc0
+WIREGUARD_ROUTE=10.80.1.1/32
+WIREGUARD_PROBE=10.80.1.1:8080
+LAB_SUBJECT=supervised-client
+EOF
+    systemctl daemon-reload
+fi
 
 api() { curl --noproxy '*' --cacert "$work/pki/ca/ca.crt" --max-time 15 -fsS "$@"; }
 url=https://127.0.0.1:7443
@@ -157,13 +236,98 @@ admin_session_state() {
     api -H "@$work/admin.headers" "$url/v1/sessions/$1" | jq -e --arg status "$2" '.data.status == $status'
 }
 
+managed_session_id() {
+    jq -er '.session_id' /var/lib/hikablue-client/managed-session-hkc0.json
+}
+
+managed_session_is_new() {
+    local current
+    current=$(managed_session_id) && [ "$current" != "$1" ] && admin_session_state "$current" active
+}
+
+verify_managed_client() {
+    local action=$1 old new pid
+    cmp /opt/hikablue/current/systemd/hikablue-client.service /etc/systemd/system/hikablue-client.service
+    systemctl start hikablue-client.service
+    wait_for probe
+    old=$(managed_session_id)
+    wait_for admin_session_state "$old" active
+    new=$old
+    if [ "$action" = install ]; then
+        pid=$(systemctl show -p MainPID --value hikablue-client.service)
+        [ "$pid" -gt 1 ]
+        systemctl kill --kill-whom=main --signal=SIGKILL hikablue-client.service
+        wait_for managed_session_is_new "$old"
+        new=$(managed_session_id)
+        [ "$(systemctl show -p MainPID --value hikablue-client.service)" != "$pid" ]
+        [ "$(systemctl show -p NRestarts --value hikablue-client.service)" -ge 1 ]
+        [ "$(stat -c '%a %U' /var/lib/hikablue-client/managed-session-hkc0.json)" = '600 root' ]
+        wait_for admin_session_state "$old" revoked
+        [ "$(runuser -u postgres -- psql -d "$db" -Atc "SELECT count(*) FROM ip_leases WHERE session_id = '$old'")" = 0 ]
+        wait_for probe
+        echo 'managed client: systemd recovered from SIGKILL, released the old lease, and restored HTTP'
+    fi
+    systemctl stop hikablue-client.service
+    [ "$(systemctl show -p Result --value hikablue-client.service)" = success ]
+    wait_for admin_session_state "$new" revoked
+    if ip -n "$ns" link show dev hkc0 >/dev/null 2>&1; then
+        echo 'managed client interface survived shutdown' >&2
+        return 1
+    fi
+    echo "managed client: $action ended with a successful stop and removed the tunnel"
+}
+
+scheduled_backup() {
+    local path
+    for path in /var/lib/hikablue-backup/*/SHA256SUMS; do
+        [ -f "$path" ] || continue
+        printf '%s\n' "${path%/*}"
+        return 0
+    done
+    return 1
+}
+
+verify_backup_timer() {
+    local backup restore_db="${db}_restored"
+    cmp /opt/hikablue/current/systemd/hikablue-backup.timer /etc/systemd/system/hikablue-backup.timer
+    mkdir "$work/backup" /etc/systemd/system/hikablue-backup.timer.d
+    printf '127.0.0.1:5432:%s:%s:%s\n' "$db" "$db" "$pg_password" >"$work/backup/pgpass"
+    printf '127.0.0.1:5432:%s:%s:%s\n' "$restore_db" "$db" "$pg_password" >"$work/restore.pgpass"
+    /opt/hikablue/current/bin/hikablue-provision-credentials --role backup --source-dir "$work/backup"
+    cat >/etc/hikablue/backup.env <<EOF
+DATABASE=$db
+PGHOST=127.0.0.1
+PGPORT=5432
+PGUSER=$db
+EOF
+    runuser -u postgres -- psql -d "$db" -v ON_ERROR_STOP=1 -c \
+        "SET ROLE $db; CREATE TABLE backup_marker(id integer); INSERT INTO backup_marker VALUES (42);" >/dev/null
+    # Exercise timer activation without waiting until the configured daily schedule.
+    printf '[Timer]\nOnCalendar=\nOnActiveSec=2s\nRandomizedDelaySec=0\n' > /etc/systemd/system/hikablue-backup.timer.d/lab.conf
+    systemctl daemon-reload
+    systemctl start hikablue-backup.timer
+    wait_for scheduled_backup
+    backup=$(scheduled_backup)
+    [ "$(stat -c '%a %U' "$backup/backup.dump")" = '600 hikablue-backup' ]
+    runuser -u postgres -- createdb --owner "$db" "$restore_db"
+    restore_owned=1
+    PGHOST=127.0.0.1 PGUSER="$db" PGPASSFILE="$work/restore.pgpass" \
+        /opt/hikablue/current/bin/hikablue-restore-postgres --backup-dir "$backup" \
+        --database "$restore_db" --confirm-database "$restore_db"
+    [ "$(runuser -u postgres -- psql -d "$restore_db" -Atc 'SELECT id FROM backup_marker')" = 42 ]
+    systemctl stop hikablue-backup.timer
+    echo 'backup timer: systemd generated an owner-only archive and its restore retained the marker row'
+}
+
 prime_wireguard_session_api() {
     local key body id
     key=$(wg genkey | wg pubkey)
     body=$(jq -cn --arg key "$key" '{nodeId:"exit-node",transport:"wireguard",peerPublicKey:$key,ttlSeconds:180}')
     local headers=(-H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)"
         -H 'X-Subject: fixture-warmup' -H 'Content-Type: application/json')
-    id=$(api --max-time 90 "${headers[@]}" -d "$body" "$url/v1/sessions" | jq -er '.data.sessionId')
+    # An agent heartbeat can precede the empty-state ACK that opens its pool.
+    id=$(api --max-time 90 --retry 10 --retry-delay 2 --retry-max-time 90 \
+        "${headers[@]}" -d "$body" "$url/v1/sessions" | jq -er '.data.sessionId')
     wait_for admin_session_state "$id" active
     api -X DELETE -H "@$work/admin.headers" "$url/v1/sessions/$id" >/dev/null
     wait_for admin_session_state "$id" revoked
@@ -181,8 +345,31 @@ wait_for_client_info() {
     return 1
 }
 
+verify_standalone_client() {
+    local action=$1 session_id
+    shift
+    /opt/hikablue/current/bin/vpn-cli --control-url "$url" --node-id exit-node \
+        --subject "$action" --ca-cert "$work/pki/ca/ca.crt" --remote 192.168.57.1:51820 \
+        "$@" --netns "$ns" --state-dir "$work/client-$action" \
+        --session-info "$work/session-$action.json" > "$work/client-$action.log" 2>&1 &
+    manager=$!
+    wait_for_client_info "$action"
+    wait_for probe
+    session_id=$(jq -er '.sessionId' "$work/session-$action.json")
+    printf 'X-Subject: %s\nX-Session-Token: %s\n' "$action" \
+        "$(jq -er '.sessionToken' "$work/session-$action.json")" > "$work/client.headers"
+    kill -TERM "$manager"
+    wait "$manager"
+    manager=""
+    wait_for session_revoked
+    if ip -n "$ns" link show dev tun0 >/dev/null 2>&1; then
+        echo "client tunnel survived shutdown" >&2
+        return 1
+    fi
+}
+
 verify_release() {
-    local version=$1 action=$2 unit installed session_id
+    local version=$1 action=$2 unit installed
     local transport=(--peer 10.80.1.1)
     [ "$(readlink /opt/hikablue/current)" = "releases/$version" ]
     for unit in "${units[@]}"; do
@@ -211,23 +398,11 @@ verify_release() {
             --metrics-sock /run/hikablue-engine/engine.sock >/dev/null
     fi
 
-    /opt/hikablue/current/bin/vpn-cli --control-url "$url" --node-id exit-node \
-        --subject "$action" --ca-cert "$work/pki/ca/ca.crt" --remote 192.168.57.1:51820 \
-        "${transport[@]}" --netns "$ns" --state-dir "$work/client-$action" \
-        --session-info "$work/session-$action.json" > "$work/client-$action.log" 2>&1 &
-    manager=$!
-    wait_for_client_info "$action"
-    wait_for probe
-    session_id=$(jq -er '.sessionId' "$work/session-$action.json")
-    printf 'X-Subject: %s\nX-Session-Token: %s\n' "$action" \
-        "$(jq -er '.sessionToken' "$work/session-$action.json")" > "$work/client.headers"
-    kill -TERM "$manager"
-    wait "$manager"
-    manager=""
-    wait_for session_revoked
-    if ip -n "$ns" link show dev tun0 >/dev/null 2>&1; then
-        echo "client tunnel survived shutdown" >&2
-        return 1
+    if [ "$managed" -eq 1 ]; then
+        verify_managed_client "$action"
+        if [ "$action" = install ]; then verify_backup_timer; fi
+    else
+        verify_standalone_client "$action" "${transport[@]}"
     fi
     if [ "$wireguard" -eq 1 ]; then
         [ -z "$(wg show hk-vm-wg peers)" ]

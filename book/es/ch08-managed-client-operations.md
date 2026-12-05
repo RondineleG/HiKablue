@@ -1,0 +1,108 @@
+<!-- chapter-id: ch08-managed-client-operations -->
+# Capítulo 8 — Clientes supervisados y operaciones
+
+El [capítulo 7](ch07-full-tunnel-operation.md) establece el túnel IPv4 y cómo
+limpiarlo. Aquí seguimos el inicio de sesión, el reinicio supervisado, el
+cambio de red y el trabajo del operador con el plano de control y la base.
+
+## Inicio de sesión y credenciales
+
+En [el cliente OAuth](../../engine-rust/src/bin/vpn_cli/oauth.rs), `vpn-cli
+login` consulta el documento de descubrimiento por HTTPS, comprueba el emisor
+y obtiene un código de dispositivo. El operador introduce en el navegador el
+código que muestra el CLI. El cliente consulta el servidor al ritmo indicado por
+el emisor y guarda el token de acceso, su vencimiento y el token de renovación
+en un archivo privado vinculado al origen de la API. Un bloqueo coordina las
+renovaciones simultáneas y una escritura atómica guarda los tokens rotados.
+
+El [cliente HTTP](../../engine-rust/src/bin/vpn-cli.rs) envía el token de
+acceso como bearer y la credencial de sesión en otro encabezado. Renueva el
+bearer antes del vencimiento y reintenta una vez tras un 401. El token de
+acceso establece el propietario y la credencial identifica la concesión.
+Si el emisor rechaza la renovación, inicia sesión de nuevo con la misma
+identidad para recuperar una sesión existente. La concesión VPN tiene su
+propio vencimiento y el servicio supervisado termina cuando llega ese plazo.
+
+## Supervisión y cambio de red
+
+La [unidad cliente](../../deploy/debian/systemd/hikablue-client.service)
+ejecuta el [script del paquete](../../deploy/debian/service-scripts/hikablue-client-service)
+con un directorio de estado privado. El CLI guarda la solicitud y la clave de
+idempotencia antes de consultar la API. Tras la creación, guarda el ID y la
+credencial de sesión. Si un fallo interrumpe la creación, el proceso de
+reemplazo repite la solicitud. Recupera sus interfaces y rutas, revoca la
+concesión anterior, espera la confirmación y pide una nueva. La detención
+limpia o la revocación administrativa termina la supervisión de esa concesión.
+
+Durante el cambio de red, el sistema operativo toma otra ruta hacia la misma
+salida. WireGuard aprende la nueva dirección del cliente al recibir un paquete
+autenticado y conserva la sesión y la IP virtual. Consulta la
+[configuración del par](../../engine-rust/src/bin/vpn_cli/wireguard.rs). La
+señal de mantenimiento de 25 segundos ayuda a mantener el estado NAT y admite
+cero para desactivarla. Si desaparece la ruta a la salida o al plano de control,
+revisa la tabla principal del sistema antes de cambiar la política del túnel.
+
+## Operaciones del plano de control
+
+El [panel](../../control-dotnet/VpnControl/Endpoints/V1/Admin/OperationsEndpoint.cs)
+se habilita de forma explícita. En `/operations`, el operador introduce el
+token administrativo, que el navegador conserva en memoria mientras la página
+está abierta. La interfaz muestra la salud de los nodos y hasta 100 sesiones
+recientes en curso, y permite solicitar la revocación. El inventario omite
+los datos de identidad del propietario y las credenciales.
+
+El [servicio de sesiones](../../control-dotnet/VpnControl/Services/SessionService.cs)
+serializa la creación del mismo propietario entre nodos distintos si se
+habilita la cuota. Cuenta sesiones pendientes, activas y en revocación. El
+código HTTP 429 indica que se alcanzó la cuota. Una repetición idempotente
+conserva el resultado original. La concesión se libera cuando el nodo confirma
+la retirada.
+
+## Copias, réplica y certificados
+
+El [temporizador](../../deploy/debian/systemd/hikablue-backup.timer) programa
+copias cada día a las 03:00 UTC con un retraso aleatorio y recupera las
+ejecuciones perdidas. La unidad obtiene un passfile cifrado y publica un
+archivo privado con sumas de comprobación. Restaura un ejemplo en una base
+vacía para comprobar que regresan los datos.
+
+La [herramienta de réplica](../../deploy/debian/bootstrap-postgres-replica.sh)
+verifica la identidad TLS del primario y la copia base antes de publicar un
+directorio de réplica. Inicia PostgreSQL de la misma versión principal con las
+opciones adecuadas al host. Confirma que una escritura posterior a la copia
+llega por la conexión cifrada. Define la dirección de la réplica y la retención
+de WAL al configurar el primario.
+
+La [herramienta de emisión](../../deploy/debian/issue-certificates.sh) firma
+una CSR autorizada. El perfil de nodo vincula `clientAuth` con la URI SPIFFE
+esperada. El servidor vincula `serverAuth` con los nombres DNS o IP aprobados.
+Las claves se quedan en el equipo donde se generaron. Para renovar, firma
+una CSR para la misma identidad y aprovisiona otra versión cifrada. Consulta
+el [procedimiento de Debian](../../deploy/debian/README.md#issue-and-rotate-tls-certificates).
+
+## Ejercicios y resultados
+
+```bash
+cargo test --manifest-path engine-rust/Cargo.toml --bin vpn-cli oauth::tests
+bash tests/deploy/operator-certificates.test.sh
+tests/lab/session-e2e.sh --wireguard-oidc
+HIKABLUE_MIN_TCP_MBIT=5 HIKABLUE_MAX_ROAM_MS=15000 tests/lab/session-e2e.sh --wireguard-full
+```
+
+La prueba OAuth renueva el token tras un HTTP 401 y reutiliza la credencial de
+la misma sesión. Con un emisor sintético que firma los tokens y la API activa,
+HTTP siguió pasando por la misma sesión VPN tras vencer el bearer inicial.
+En el laboratorio aislado, WireGuard cambió de subred IPv4,
+recuperó HTTP en 86 ms y alcanzó 33,5 Mbit/s en cada receptor TCP. La sesión,
+la IP y la política de DNS se conservaron. En contenedores PostgreSQL 16 y 17,
+la réplica recibió por TLS en loopback una escritura posterior a la copia base. La prueba de
+emisión verificó la cadena, los nombres autorizados y la renovación de la
+misma identidad de nodo.
+
+En la VM Debian 13, systemd reinició el cliente del paquete tras `SIGKILL`.
+Se liberó la concesión anterior, volvió HTTP y una parada normal limpió el
+túnel nuevo. El temporizador produjo un archivo privado cuya restauración
+recuperó una fila de prueba. Repite ambos ejercicios con el
+[procedimiento de operaciones](../../deploy/debian/README.md#reproduce-managed-operations).
+Las mediciones son del laboratorio. Define los requisitos de caudal,
+recuperación, emisor y CA de la red de destino antes de su aceptación.

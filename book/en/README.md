@@ -11,6 +11,7 @@ Editions: [Español](../es/README.md) · [Português (Brasil)](../pt-BR/README.m
 | 5 | 5 | `ch05-deployment-recovery` | [Restart, Recover, Roll Back: Making the Lab Operable](ch05-deployment-recovery.md) |
 | 6 | 6 | `ch06-wireguard-split-tunnel` | [WireGuard and an Explicit Split Route](ch06-wireguard-split-tunnel.md) |
 | 7 | 6 | `ch07-full-tunnel-operation` | [WireGuard Full Tunnel and Node Operations](ch07-full-tunnel-operation.md) |
+| 8 | Post-MVP | `ch08-managed-client-operations` | [Managed Clients and Operations](ch08-managed-client-operations.md) |
 
 The [architecture specification](../../vpn-debian-specification.md) defines the
 roadmap and acceptance criteria. `tests/book/check-parity.sh` compares chapter

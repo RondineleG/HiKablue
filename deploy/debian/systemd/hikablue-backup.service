@@ -1,0 +1,21 @@
+[Unit]
+Description=HiKablue PostgreSQL logical backup
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=hikablue-backup
+Group=hikablue-backup
+EnvironmentFile=/etc/hikablue/backup.env
+LoadCredentialEncrypted=pgpass:/etc/hikablue/credentials/backup/current/pgpass
+StateDirectory=hikablue-backup
+StateDirectoryMode=0700
+RuntimeDirectory=hikablue-backup
+RuntimeDirectoryMode=0700
+ExecStart=/opt/hikablue/current/bin/hikablue-backup-service
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
