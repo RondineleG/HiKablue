@@ -27,9 +27,8 @@ The two client namespaces run `vpn-engine client`. For milestone 4 their
 first epoch is bootstrapped with the exact keys returned by the lab session
 API, but the material never appears on a process command line: the script
 writes each key to a `0600` file inside the private run directory and passes
-`--tx-key-file`/`--rx-key-file` (the inline `--tx-key`/`--rx-key` forms still
-exist for compatibility, warn on use, and are documented as unsafe for real
-deployments). After each client starts, the script reads
+`--tx-key-file`/`--rx-key-file`. The inline forms require the explicit
+`--allow-lab-inline-keys` flag and emit a warning. After each client starts, the script reads
 `/proc/<pid>/cmdline` and fails if any key material leaked into the argument
 list. Status polling and revocation present the bootstrap `sessionToken` as
 `X-Session-Token`; the script preserves the create response separately for
@@ -117,7 +116,7 @@ concurrent-scope isolation. The quality gate runs it under `sudo`.
 
 Run on a Linux host with:
 
-- Rust (`cargo`), Go 1.18.x, .NET 10, Python 3, `jq`, `curl`, `openssl`,
+- Rust (`cargo`), Go 1.27.4, .NET 10, Python 3, `jq`, `curl`, `openssl`,
   `xxd`, `iproute2`, and PostgreSQL server binaries;
 - passwordless `sudo` for network namespaces and TUN creation;
 - `/dev/net/tun`.
@@ -260,10 +259,9 @@ approval, and confirmed revocation of A while B continued receiving HTTP.
   `RevokePeer`, and `GetSessions`, while the metrics socket remains
   read-only. That naming/socket divergence is documented here rather than
   silently redesigned during the acceptance work.
-- Client keys are delivered through protected files, never arguments. The
-  inline `--tx-key`/`--rx-key` flags remain only for compatibility, emit a
-  warning when used, and must not be copied to production use — this is not
-  the final client key-delivery design.
+- Client keys are delivered through protected files. Use `--allow-lab-inline-keys`
+  only with synthetic keys in an isolated lab, where each inline value emits
+  a warning about process arguments.
 - Snapshots intentionally carry peer/key references, not raw keys, so a new
   backend instance cannot resurrect old epochs from `SyncState`. The
   milestone-5 recovery path applies an empty reset snapshot and then

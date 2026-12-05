@@ -29,9 +29,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Rust toolchain (pinned by rust-toolchain.toml)
-        # `rustup show` installs the channel + components declared in
-        # rust-toolchain.toml; GitHub runners ship rustup preinstalled.
-        run: rustup show
+        run: |
+          rustup show
+          rustc --version
 
       - name: Cargo cache
         uses: Swatinem/rust-cache@v2

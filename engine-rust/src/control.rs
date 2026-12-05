@@ -215,6 +215,7 @@ fn table_err(e: TableError) -> (&'static str, String) {
         TableError::ActiveEpoch(_) => "active_epoch",
         TableError::IndexInUse(_) => "index_in_use",
         TableError::UnknownLabSession(_) => "unknown_lab_session",
+        TableError::StateUnavailable => "state_unavailable",
     };
     (code, e.to_string())
 }
@@ -283,6 +284,7 @@ fn apply(
         "GetSessions" => {
             let peers: Vec<serde_json::Value> = sessions
                 .peers_snapshot()
+                .map_err(table_err)?
                 .iter()
                 .map(|p| {
                     let epochs: Vec<serde_json::Value> = p
@@ -499,6 +501,10 @@ mod tests {
         assert_eq!(table_err(TableError::UnknownEpoch(1)).0, "unknown_epoch");
         assert_eq!(table_err(TableError::ActiveEpoch(1)).0, "active_epoch");
         assert_eq!(table_err(TableError::IndexInUse(1)).0, "index_in_use");
+        assert_eq!(
+            table_err(TableError::StateUnavailable).0,
+            "state_unavailable"
+        );
         assert_eq!(
             table_err(TableError::UnknownLabSession(1)).0,
             "unknown_lab_session"

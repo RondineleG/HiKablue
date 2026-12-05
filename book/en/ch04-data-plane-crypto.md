@@ -11,15 +11,13 @@ separate "encrypted" from *secure*: one key per direction, a nonce that
 never repeats, and a replay window that only advances after
 authentication.
 
-> **Lab boundary.** The phase-2 crypto exercises use `--key <64-hex>`, a
-> lab pre-shared key passed on both ends. The end-to-end session laboratory
-> instead receives per-session directional keys through `ProvisionPeer` and
-> starts clients with `--tx-key-file`/`--rx-key-file` — hex keys in
-> `0600` files, so no key material appears in the process command line.
-> The inline `--tx-key`/`--rx-key` forms still exist, warn on use, and
-> remain lab bootstrap, not final client key delivery. Restarting an
-> engine with the same key reuses key material and resets counter and
-> window: outside the lab that is a vulnerability, not a detail.
+> **Lab boundary.** The phase-2 ping writes a synthetic pre-shared key to a
+> private file and reads it with `--key-file`. The session lab receives
+> directional keys per session through `ProvisionPeer` and starts clients
+> with `--tx-key-file` and `--rx-key-file`. Inline `--key`, `--tx-key` and
+> `--rx-key` require `--allow-lab-inline-keys` and each emits a warning.
+> Restarting with the same key resets the counter and replay window. Generate
+> a fresh synthetic key for each isolated lab run.
 
 ## The wire format
 
@@ -161,15 +159,41 @@ metrics reply report per-epoch `tx_pkts`/`rx_pkts` and
 `peer_index` fields: `lab_session_id` identifies the lab session across
 rekeys, while each new epoch gets fresh wire indexes.
 
+## Key inputs and pinned tools
+
+On Linux, process arguments can be inspected while an engine is running.
+A private file keeps the hex value out of those arguments. The isolated
+lab opt-in is encoded alongside each inline option.
+
+```rust
+#[arg(long, conflicts_with = "key_file", requires = "allow_lab_inline_keys")]
+pub key: Option<String>,
+```
+
+1. The `arg` attribute tells Clap that `--key` takes a value, conflicts
+   with `--key-file`, and requires `--allow-lab-inline-keys`.
+2. `Option<String>` holds the supplied hex string only when the inline
+   option is present. The engine warns before parsing it.
+
+The Go agent builds with Go 1.27.4, using `.go-version` for the toolchain
+and `go.mod` for the module version. Both Rust workflows read the root
+`rust-toolchain.toml` pin of 1.99.1. The protobuf schema and generated
+messages retain their wire format.
+
+**Exercise.** Run `cargo test --manifest-path engine-rust/Cargo.toml --bin vpn-engine inline_keys_require_explicit_lab_opt_in`.
+Inspect the `requires` attribute to predict the result. The test verifies
+that every inline flag is rejected without opt-in or accepted with it, and
+that the error omits the fixture value.
+
 ## Lab
 
 ```bash
 sudo tests/lab/netns-ping.sh   # real ping over the AEAD path
 ```
 
-The script passes a fixed lab `--key` and complementary indexes on both
-ends; `tests/lab/telemetry-demo.sh` stays plaintext, proving backward
-compatibility.
+The script generates a fresh synthetic key, stores it in a private file,
+and passes complementary indexes to the two engines. It deletes the file
+after shutdown. `tests/lab/telemetry-demo.sh` still exercises plaintext.
 
 In the [session lab](../../tests/lab/session-e2e.md), the HTTP service must
 answer from its own namespace before the clients each test the tunnel
@@ -310,6 +334,15 @@ pub fn activate(&self, lab_session_id: Option<u32>, key_epoch: u64) -> Result<u6
 
 ## Glossary
 
+- **`--key-file` / `--tx-key-file` / `--rx-key-file`** — read the shared,
+  transmit, or receive key from an owner-only file, in that order.
+- **`--allow-lab-inline-keys`** — explicit opt-in for synthetic inline keys.
+- **Clap / `arg` / `Option<String>`** — the CLI parser, its option attribute,
+  and a Rust field that holds a string when the option is supplied.
+- **`cargo test --manifest-path … --bin …`** — runs the tests for the binary
+  selected from the specified Cargo project. The trailing name filters tests.
+- **`.go-version` / `go.mod` / `rust-toolchain.toml`** — the Go executable pin,
+  Go module manifest, and Rust toolchain manifest.
 - **AAD (Associated Authenticated Data)** — data authenticated but not
   encrypted; here, the 14-byte header. Touching it breaks the tag.
 - **AEAD** — "Authenticated Encryption with Associated Data":
@@ -349,7 +382,7 @@ pub fn activate(&self, lab_session_id: Option<u32>, key_epoch: u64) -> Result<u6
 - **Nonce** — "number used once": the per-direction counter feeding the
   AEAD IV; repeating (key, nonce) is catastrophic.
 - **PSK** — "pre-shared key": a 32-byte secret known by both sides
-  before the conversation — in the lab, it comes from `--key`.
+before the conversation — in the lab, it comes from `--key-file`.
 - **Replay window** — the 2048-bit bitmap remembering which recent
   counters were already authenticated.
 - **`RwLock`** — a read-write lock: many readers (the packet path) or
@@ -488,6 +521,10 @@ independently managed clients. The [WireGuard chapter](ch06-wireguard-split-tunn
 repeats that exercise using the kernel transport.
 
 ## Revisions
+
+
+The security hardening revision moved the ping fixture to a freshly generated
+key file, added explicit opt-in for inline keys, and aligned the toolchains.
 
 - `r6` — Record the Debian 13 repeat and the scope of the client supervision evidence.
 - `r1` — 64-bit epoch, zeroizing keys, concurrent nonce ceiling and RFC vector.
