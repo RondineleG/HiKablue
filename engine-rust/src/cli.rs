@@ -104,10 +104,9 @@ pub struct CommonArgs {
     /// it, --control-uid preserves the legacy root-oriented chown behavior.
     #[arg(long)]
     pub control_group: Option<String>,
-    /// 32-byte ChaCha20-Poly1305 session key as 64 hex chars. Legacy lab
-    /// option: the value is visible in the process command line; prefer
-    /// --key-file. Without either, the engine speaks the M2 plaintext format.
-    #[arg(long, conflicts_with = "key_file")]
+    /// Synthetic inline session key as 64 hex chars. Lab only and visible
+    /// in the process command line. Use --key-file to keep keys out of argv.
+    #[arg(long, conflicts_with = "key_file", requires = "allow_lab_inline_keys")]
     pub key: Option<String>,
     /// Read --key from a private regular file (mode 0600 or stricter).
     /// The file path, not the key, appears in the process command line.
@@ -125,18 +124,30 @@ pub struct CommonArgs {
     /// Exact 32-byte transmit key as hex for lab client bootstrap. Legacy
     /// option: visible in the process command line; prefer --tx-key-file.
     /// Mutually exclusive with --key; unlike --key it is not HKDF-derived.
-    #[arg(long, conflicts_with = "tx_key_file")]
+    #[arg(
+        long,
+        conflicts_with = "tx_key_file",
+        requires = "allow_lab_inline_keys"
+    )]
     pub tx_key: Option<String>,
     /// Read the exact transmit key from a private regular file.
     #[arg(long)]
     pub tx_key_file: Option<std::path::PathBuf>,
     /// Exact 32-byte receive key as hex for lab client bootstrap. Legacy
     /// option: visible in the process command line; prefer --rx-key-file.
-    #[arg(long, conflicts_with = "rx_key_file")]
+    #[arg(
+        long,
+        conflicts_with = "rx_key_file",
+        requires = "allow_lab_inline_keys"
+    )]
     pub rx_key: Option<String>,
     /// Read the exact receive key from a private regular file.
     #[arg(long)]
     pub rx_key_file: Option<std::path::PathBuf>,
+    /// Permit inline synthetic keys for isolated lab tests. Inline values
+    /// are visible in the process command line and each use emits a warning.
+    #[arg(long)]
+    pub allow_lab_inline_keys: bool,
     /// Idle seconds before a KEEPALIVE datagram is sent (encrypted mode
     /// only). Defaults to 25.
     #[arg(long, default_value_t = 25)]
@@ -245,6 +256,55 @@ impl std::fmt::Display for Ipv4Cidr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_keys_require_explicit_lab_opt_in() {
+        let base = [
+            "vpn-engine",
+            "server",
+            "--bind",
+            "127.0.0.1:51820",
+            "--tun-cidr",
+            "10.80.1.1/24",
+        ];
+        let fixture = "ab".repeat(32);
+        for flag in ["--key", "--tx-key", "--rx-key"] {
+            let args = base.into_iter().chain([flag, fixture.as_str()]);
+            let error = match Cli::try_parse_from(args.clone()) {
+                Ok(_) => panic!("accepted an inline key without opt-in"),
+                Err(error) => error,
+            };
+            assert_eq!(
+                error.kind(),
+                clap::error::ErrorKind::MissingRequiredArgument
+            );
+            assert!(error.to_string().contains("--allow-lab-inline-keys"));
+            assert!(!error.to_string().contains(&fixture));
+            assert!(Cli::try_parse_from(args.chain(["--allow-lab-inline-keys"])).is_ok());
+        }
+    }
+
+    #[test]
+    fn key_file_flags_work_without_lab_opt_in() {
+        let base = [
+            "vpn-engine",
+            "client",
+            "--remote",
+            "127.0.0.1:51820",
+            "--tun-cidr",
+            "10.80.1.2/24",
+            "--peer",
+            "10.80.1.1",
+        ];
+        assert!(Cli::try_parse_from(base.into_iter().chain(["--key-file", "lab.hex"])).is_ok());
+        assert!(Cli::try_parse_from(base.into_iter().chain([
+            "--tx-key-file",
+            "tx.hex",
+            "--rx-key-file",
+            "rx.hex"
+        ]))
+        .is_ok());
+    }
 
     #[test]
     fn parse_key_hex_accepts_64_hex_chars() {

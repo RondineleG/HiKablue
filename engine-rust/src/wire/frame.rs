@@ -45,24 +45,27 @@ pub fn encode(header: &Header, buf: &mut [u8]) {
 
 /// Parses the cleartext prefix of a received datagram.
 pub fn parse(buf: &[u8]) -> io::Result<Header> {
-    if buf.len() < HEADER_LEN {
-        return Err(invalid("datagram shorter than wire header".into()));
-    }
-    let version = buf[0] >> 4;
+    let short_header = || invalid("datagram shorter than wire header".into());
+    let (prefix, rest) = buf
+        .split_first_chunk::<{ HEADER_LEN - 8 }>()
+        .ok_or_else(short_header)?;
+    let nonce = *rest.first_chunk::<8>().ok_or_else(short_header)?;
+    let [descriptor, reserved, sender_index @ ..] = *prefix;
+    let version = descriptor >> 4;
     if version != VERSION {
         return Err(invalid(format!("unsupported wire version {version}")));
     }
-    if buf[1] != 0 {
+    if reserved != 0 {
         return Err(invalid("nonzero reserved byte in wire header".into()));
     }
-    let message_type = buf[0] & 0x0F;
+    let message_type = descriptor & 0x0F;
     if message_type != MSG_DATA && message_type != MSG_KEEPALIVE {
         return Err(invalid(format!("unknown message type {message_type:#04x}")));
     }
     Ok(Header {
         message_type,
-        sender_index: u32::from_be_bytes(buf[2..6].try_into().unwrap()),
-        nonce: u64::from_be_bytes(buf[6..14].try_into().unwrap()),
+        sender_index: u32::from_be_bytes(sender_index),
+        nonce: u64::from_be_bytes(nonce),
     })
 }
 
@@ -100,9 +103,13 @@ mod tests {
 
     #[test]
     fn parse_rejects_bad_inputs() {
-        assert!(parse(&[0u8; 5]).is_err()); // short
         let mut buf = [0u8; HEADER_LEN];
         buf[0] = (VERSION << 4) | MSG_KEEPALIVE;
+        for len in 0..HEADER_LEN {
+            let err = parse(&buf[..len]).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(err.to_string(), "datagram shorter than wire header");
+        }
         assert!(parse(&buf).is_ok());
         buf[1] = 1; // reserved byte set
         assert!(parse(&buf).is_err());

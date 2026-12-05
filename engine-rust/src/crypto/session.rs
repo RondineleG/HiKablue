@@ -50,6 +50,8 @@ pub enum CryptoError {
     Authentication,
     /// The datagram failed replay filtering before authentication.
     Replay(ReplayError),
+    /// Receive state cannot be trusted after an internal panic while locked.
+    ReplayStateUnavailable,
     /// The wire header itself is malformed or unexpected.
     BadHeader,
     /// The sender_index does not match the configured peer.
@@ -64,6 +66,7 @@ impl std::fmt::Display for CryptoError {
             }
             Self::Authentication => write!(f, "authentication tag mismatch"),
             Self::Replay(e) => write!(f, "replay rejected: {e:?}"),
+            Self::ReplayStateUnavailable => write!(f, "replay state is unavailable"),
             Self::BadHeader => write!(f, "malformed wire header"),
             Self::WrongPeerIndex => write!(f, "unexpected sender_index"),
         }
@@ -218,7 +221,10 @@ impl SessionState {
             return Err(CryptoError::WrongPeerIndex);
         }
         {
-            let replay = self.rx_replay.lock().unwrap();
+            let replay = self
+                .rx_replay
+                .lock()
+                .map_err(|_| CryptoError::ReplayStateUnavailable)?;
             replay.check(header.nonce).map_err(CryptoError::Replay)?;
         }
         let ct_len = wire_len - HEADER_LEN - TAG_LEN;
@@ -240,7 +246,10 @@ impl SessionState {
         // raced through the preliminary check re-fails here before the
         // bit can be marked, so each nonce is accepted exactly once.
         {
-            let mut replay = self.rx_replay.lock().unwrap();
+            let mut replay = self
+                .rx_replay
+                .lock()
+                .map_err(|_| CryptoError::ReplayStateUnavailable)?;
             replay.check(header.nonce).map_err(CryptoError::Replay)?;
             replay.update(header.nonce);
         }
@@ -269,6 +278,24 @@ mod tests {
         let mut buf = vec![0u8; HEADER_LEN + msg.len() + TAG_LEN + 64];
         buf[HEADER_LEN..HEADER_LEN + msg.len()].copy_from_slice(msg);
         buf
+    }
+
+    #[test]
+    fn authenticated_datagram_is_rejected_when_replay_state_is_poisoned() {
+        let sender = session();
+        let receiver = session();
+        let result = std::panic::catch_unwind(|| {
+            let _lock = receiver.rx_replay.lock().unwrap();
+            panic!("test-only internal failure while holding the replay lock");
+        });
+        assert!(result.is_err());
+        let mut buf = staged(b"lab");
+        let len = sender.seal(&mut buf, 3, MSG_DATA).unwrap();
+        assert_eq!(
+            receiver.open(&mut buf, len),
+            Err(CryptoError::ReplayStateUnavailable)
+        );
+        assert_eq!(receiver.rx_pkts(), 0);
     }
 
     #[test]
@@ -443,6 +470,7 @@ mod tests {
             CryptoError::NonceExhaustionNeedsRekey,
             CryptoError::Authentication,
             CryptoError::Replay(ReplayError::Duplicate),
+            CryptoError::ReplayStateUnavailable,
             CryptoError::BadHeader,
             CryptoError::WrongPeerIndex,
         ];

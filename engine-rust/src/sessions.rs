@@ -100,6 +100,7 @@ pub enum TableError {
     ActiveEpoch(u64),
     IndexInUse(u32),
     UnknownLabSession(u32),
+    StateUnavailable,
 }
 
 impl fmt::Display for TableError {
@@ -113,6 +114,7 @@ impl fmt::Display for TableError {
             Self::ActiveEpoch(e) => write!(f, "epoch {e} is active and cannot be retired"),
             Self::IndexInUse(i) => write!(f, "peer_index {i} already maps to another epoch"),
             Self::UnknownLabSession(i) => write!(f, "no peer with lab_session_id {i}"),
+            Self::StateUnavailable => write!(f, "session table is unavailable"),
         }
     }
 }
@@ -201,17 +203,19 @@ impl SessionTable {
     }
 
     pub fn keyed(&self) -> bool {
-        self.managed || self.provisioned.load(Ordering::Relaxed) || {
-            let state = self.state.read().unwrap();
-            state
-                .peers
-                .values()
-                .any(|p| p.tx.is_some() || p.staged.is_some())
-        }
+        self.managed
+            || self.provisioned.load(Ordering::Relaxed)
+            || self.state.read().map_or(true, |state| {
+                // Unavailable session state must never switch the engine to plaintext.
+                state
+                    .peers
+                    .values()
+                    .any(|p| p.tx.is_some() || p.staged.is_some())
+            })
     }
 
     pub fn rx_lookup(&self, sender_index: u32) -> Option<PeerRx> {
-        let state = self.state.read().unwrap();
+        let state = self.state.read().ok()?;
         let (lab, session) = state.rx.get(&sender_index)?;
         let peer = state.peers.get(lab)?;
         Some(PeerRx {
@@ -225,7 +229,7 @@ impl SessionTable {
     /// Active tx epoch for exactly one provisioned peer. Client mode uses
     /// this because every inner destination leaves through the same tunnel.
     pub fn single_tx(&self) -> Option<PeerTx> {
-        let state = self.state.read().unwrap();
+        let state = self.state.read().ok()?;
         if state.peers.len() != 1 {
             return None;
         }
@@ -239,9 +243,10 @@ impl SessionTable {
     /// Every peer with an active epoch and a learned endpoint. Used only by
     /// the keepalive timer, never by the per-packet hot path.
     pub fn active_targets(&self) -> Vec<PeerTx> {
-        self.state
-            .read()
-            .unwrap()
+        let Ok(state) = self.state.read() else {
+            return Vec::new();
+        };
+        state
             .peers
             .values()
             .filter_map(|peer| {
@@ -255,7 +260,7 @@ impl SessionTable {
 
     /// Active tx epoch for the managed peer that owns `virtual_ip`.
     pub fn tx_for_virtual_ip(&self, virtual_ip: Ipv4Addr) -> Option<PeerTx> {
-        let state = self.state.read().unwrap();
+        let state = self.state.read().ok()?;
         let (_, peer) = state
             .peers
             .iter()
@@ -267,7 +272,7 @@ impl SessionTable {
     }
 
     pub fn learn_endpoint(&self, lab_session_id: u32, endpoint: SocketAddr) -> Option<SocketAddr> {
-        let mut state = self.state.write().unwrap();
+        let mut state = self.state.write().ok()?;
         let peer = state.peers.get_mut(&lab_session_id)?;
         if peer.endpoint.is_none() {
             peer.endpoint = Some(endpoint);
@@ -276,22 +281,20 @@ impl SessionTable {
     }
 
     pub fn endpoint_count(&self) -> usize {
-        self.state
-            .read()
-            .unwrap()
-            .peers
-            .values()
-            .filter(|p| p.endpoint.is_some())
-            .count()
+        self.state.read().map_or(0, |state| {
+            state
+                .peers
+                .values()
+                .filter(|p| p.endpoint.is_some())
+                .count()
+        })
     }
 
     pub fn is_peer_virtual_ip(&self, ip: Ipv4Addr) -> bool {
-        self.state
-            .read()
-            .unwrap()
-            .peers
-            .values()
-            .any(|p| p.virtual_ip == Some(ip))
+        // Treat an unclassifiable destination as possibly belonging to a peer.
+        self.state.read().map_or(true, |state| {
+            state.peers.values().any(|p| p.virtual_ip == Some(ip))
+        })
     }
 
     /// Stage a new epoch for one peer. Replaying the identical StagePeer is
@@ -311,7 +314,10 @@ impl SessionTable {
             return Err(TableError::BadInput("tx_key and rx_key must differ".into()));
         }
         let lab = req.lab_session_id.unwrap_or(0);
-        let mut state = self.state.write().unwrap();
+        let mut state = self
+            .state
+            .write()
+            .map_err(|_| TableError::StateUnavailable)?;
 
         // Static `--key` development engines historically had the implicit
         // lab id 0. When a controller provisions the first explicit lab id,
@@ -454,7 +460,10 @@ impl SessionTable {
     }
 
     pub fn activate(&self, lab_session_id: Option<u32>, key_epoch: u64) -> Result<u64, TableError> {
-        let mut state = self.state.write().unwrap();
+        let mut state = self
+            .state
+            .write()
+            .map_err(|_| TableError::StateUnavailable)?;
         let (_, peer) = Self::peer_for_op(&mut state, lab_session_id)?;
         if peer
             .tx
@@ -472,7 +481,10 @@ impl SessionTable {
     }
 
     pub fn retire(&self, lab_session_id: Option<u32>, key_epoch: u64) -> Result<(), TableError> {
-        let mut state = self.state.write().unwrap();
+        let mut state = self
+            .state
+            .write()
+            .map_err(|_| TableError::StateUnavailable)?;
         let (lab, peer) = Self::peer_for_op(&mut state, lab_session_id)?;
         if peer
             .tx
@@ -516,7 +528,10 @@ impl SessionTable {
     /// Remove exactly one peer. Replaying a revocation after it succeeded
     /// is confirmed as a no-op because the lab id remains tombstoned.
     pub fn revoke(&self, lab_session_id: Option<u32>) -> Result<(), TableError> {
-        let mut state = self.state.write().unwrap();
+        let mut state = self
+            .state
+            .write()
+            .map_err(|_| TableError::StateUnavailable)?;
         let lab = match lab_session_id {
             Some(lab) => lab,
             None if state.peers.len() == 1 => *state.peers.keys().next().unwrap(),
@@ -564,8 +579,11 @@ impl SessionTable {
         self.revocations.load(Ordering::Relaxed)
     }
 
-    pub fn peers_snapshot(&self) -> Vec<PeerInfo> {
-        let state = self.state.read().unwrap();
+    pub fn peers_snapshot(&self) -> Result<Vec<PeerInfo>, TableError> {
+        let state = self
+            .state
+            .read()
+            .map_err(|_| TableError::StateUnavailable)?;
         let mut peers: Vec<_> = state
             .peers
             .iter()
@@ -611,12 +629,13 @@ impl SessionTable {
             })
             .collect();
         peers.sort_by_key(|p| p.lab_session_id);
-        peers
+        Ok(peers)
     }
 
     /// Compatibility view used by metrics: all epochs across all peers.
     pub fn snapshot(&self) -> Vec<EpochInfo> {
         self.peers_snapshot()
+            .unwrap_or_default()
             .into_iter()
             .flat_map(|p| p.epochs)
             .collect()
@@ -656,6 +675,47 @@ mod tests {
     fn empty_unmanaged_table_is_plaintext_but_managed_is_keyed() {
         assert!(!SessionTable::new(None, None, false).keyed());
         assert!(SessionTable::new(None, None, true).keyed());
+    }
+
+    #[test]
+    fn poisoned_session_table_rejects_packets_and_control_operations() {
+        let table = SessionTable::new(None, None, false);
+        let result = std::panic::catch_unwind(|| {
+            let _lock = table.state.write().unwrap();
+            panic!("test-only internal failure while holding the session lock");
+        });
+        assert!(result.is_err());
+        let ip = Ipv4Addr::LOCALHOST;
+        assert!(table.keyed());
+        assert!(table.rx_lookup(12).is_none());
+        assert!(table.single_tx().is_none());
+        assert!(table.active_targets().is_empty());
+        assert!(table.tx_for_virtual_ip(ip).is_none());
+        assert!(table
+            .learn_endpoint(1, SocketAddr::from((ip, 51820)))
+            .is_none());
+        assert!(table.is_peer_virtual_ip(ip));
+        assert_eq!(table.endpoint_count(), 0);
+        assert!(matches!(
+            table.stage(req(1, 1, 11, 12, A, B)),
+            Err(TableError::StateUnavailable)
+        ));
+        assert!(matches!(
+            table.activate(Some(1), 1),
+            Err(TableError::StateUnavailable)
+        ));
+        assert!(matches!(
+            table.retire(Some(1), 1),
+            Err(TableError::StateUnavailable)
+        ));
+        assert!(matches!(
+            table.revoke(Some(1)),
+            Err(TableError::StateUnavailable)
+        ));
+        assert!(matches!(
+            table.peers_snapshot(),
+            Err(TableError::StateUnavailable)
+        ));
     }
 
     #[test]

@@ -11,17 +11,13 @@ separan "cifrado" de *seguro*: una clave por dirección, un nonce que
 nunca se repite y una ventana de replay que solo avanza tras la
 autenticación.
 
-> **Límite del laboratorio.** Los ejercicios de criptografía de la fase 2
-> usan `--key <64-hex>`, una pre-shared key de laboratorio pasada en ambos
-> lados. El laboratorio de sesiones extremo a extremo, en cambio, recibe
-> claves direccionales por sesión mediante `ProvisionPeer` y arranca los
-> clientes con `--tx-key-file`/`--rx-key-file` — claves hex en archivos
-> `0600`, sin material de clave en la línea de comandos del proceso. Las
-> formas inline `--tx-key`/`--rx-key` siguen existiendo, avisan al usarse
-> y siguen siendo bootstrap de laboratorio, no la entrega final de claves
-> al cliente. Reiniciar un motor con la misma clave reutiliza material de
-> clave y reinicia contador y ventana: fuera del laboratorio eso es una
-> vulnerabilidad, no un detalle.
+> **Límite del laboratorio.** El ping de la fase 2 guarda una clave
+> precompartida sintética en un archivo privado y la lee con `--key-file`.
+> El laboratorio de sesiones recibe las claves direccionales mediante
+> `ProvisionPeer` y utiliza `--tx-key-file` y `--rx-key-file`. Las opciones
+> `--key`, `--tx-key` y `--rx-key` requieren `--allow-lab-inline-keys` y
+> cada una emite un aviso. Reiniciar con la misma clave reinicia el contador
+> y la ventana de replay. Genera una clave sintética distinta en cada prueba.
 
 ## El formato del hilo
 
@@ -167,15 +163,40 @@ por época y `rx_unknown_sender_index_total`.
 `peer_index`: `lab_session_id` identifica la sesión de laboratorio entre
 rekeys, mientras cada nueva época recibe índices de wire nuevos.
 
+## Entrada de claves y herramientas fijadas
+
+En Linux se pueden inspeccionar los argumentos de un proceso en ejecución.
+Un archivo privado mantiene el valor hexadecimal fuera de ellos. Cada
+opción de laboratorio declara el permiso explícito.
+
+```rust
+#[arg(long, conflicts_with = "key_file", requires = "allow_lab_inline_keys")]
+pub key: Option<String>,
+```
+
+1. El atributo `arg` indica a Clap que `--key` acepta un valor, entra en
+   conflicto con `--key-file` y requiere `--allow-lab-inline-keys`.
+2. `Option<String>` guarda el valor hexadecimal cuando se pasa la opción.
+   El motor emite un aviso antes de interpretar el valor.
+
+El agente usa Go 1.27.4. `.go-version` fija la herramienta y `go.mod` la
+versión del módulo. Los dos workflows Rust leen `rust-toolchain.toml` en
+la raíz, que fija Rust 1.99.1. El esquema protobuf y los mensajes generados
+conservan su formato en la red.
+
+**Ejercicio.** Ejecuta `cargo test --manifest-path engine-rust/Cargo.toml --bin vpn-engine inline_keys_require_explicit_lab_opt_in`.
+Lee `requires` para predecir el resultado. La prueba verifica el rechazo
+sin permiso, la aceptación con permiso y que el error omite el valor.
+
 ## Lab
 
 ```bash
 sudo tests/lab/netns-ping.sh   # ping real sobre el camino AEAD
 ```
 
-El script pasa un `--key` fijo de laboratorio e índices complementarios
-en ambos extremos; `tests/lab/telemetry-demo.sh` sigue en claro,
-probando la compatibilidad hacia atrás.
+El script genera una clave sintética, la guarda en un archivo privado
+y pasa índices complementarios a los dos motores. Elimina el archivo al
+terminar. `tests/lab/telemetry-demo.sh` sigue probando el modo sin cifrar.
 
 En el [laboratorio de sesiones](../../tests/lab/session-e2e.md), el servicio
 HTTP debe responder desde su propio namespace antes de que cada cliente
@@ -317,6 +338,16 @@ pub fn activate(&self, lab_session_id: Option<u32>, key_epoch: u64) -> Result<u6
 
 ## Glosario
 
+- **`--key-file` / `--tx-key-file` / `--rx-key-file`** — leen la clave
+  compartida, de envío o de recepción desde un archivo privado.
+- **`--allow-lab-inline-keys`** — permiso explícito para usar en argumentos
+  claves sintéticas de laboratorio.
+- **Clap / `arg` / `Option<String>`** — analizador del CLI, atributo de
+  opciones y campo Rust con una cadena opcional.
+- **`cargo test --manifest-path … --bin …`** — ejecuta las pruebas del
+  binario indicado en el proyecto Cargo. El nombre final filtra las pruebas.
+- **`.go-version` / `go.mod` / `rust-toolchain.toml`** — fijan el ejecutable
+  Go, el módulo Go y el conjunto de herramientas Rust, respectivamente.
 - **AAD (Associated Authenticated Data)** — datos autenticados pero no
   cifrados; aquí, los 14 bytes del encabezado. Tocarlos rompe la
   etiqueta.
@@ -357,7 +388,7 @@ pub fn activate(&self, lab_session_id: Option<u32>, key_epoch: u64) -> Result<u6
 - **Nonce** — "number used once": el contador por dirección que
   alimenta el IV del AEAD; repetir (clave, nonce) es catastrófico.
 - **PSK** — "pre-shared key": secreto de 32 bytes conocido por ambos
-  lados antes de la conversación — en el lab, viene de `--key`.
+antes de la conversación — en el lab, se lee con `--key-file`.
 - **Replay window** — el bitmap de 2048 bits que recuerda qué
   contadores recientes ya fueron autenticados.
 - **`RwLock`** — lock de lectura-escritura: muchos lectores (el camino de
@@ -482,6 +513,10 @@ clientes gestionados por separado. El [capítulo de WireGuard](ch06-wireguard-sp
 repite el ejercicio con el transporte del kernel.
 
 ## Revisiones
+
+
+La revisión de seguridad genera una clave nueva para el ping, exige un
+permiso explícito para claves en argumentos y alinea las herramientas.
 
 - `r6` — Registra la repetición en Debian 13 y el alcance de la prueba de supervisión del cliente.
 - `r1` — Época de 64 bits, borrado de claves, límite de nonces y vector RFC.
