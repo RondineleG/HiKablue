@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Branch naming applies to feature branches; the default branch itself is
-# exempt so the local gate (tests/checks.sh) can run on it — commit
-# subjects are still validated below.
-if [[ "${BRANCH_NAME:-}" != "main" && "${BRANCH_NAME:-}" != "master" ]] \
-    && [[ ! "${BRANCH_NAME:-}" =~ ^(feat|fix)/[^/]+$ ]]; then
+if [[ ! "${BRANCH_NAME:-}" =~ ^(feat|fix)/[^/]+$ ]]; then
   echo "Invalid branch name: ${BRANCH_NAME:-<empty>}"
   echo "Use feat/<slug> for additive work or fix/<slug> for bug fixes."
   exit 1
@@ -20,21 +16,21 @@ git cat-file -e "${BASE_SHA}^{commit}"
 git cat-file -e "${HEAD_SHA}^{commit}"
 
 pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^()]+\))?(!)?: .+$'
-mapfile -t commits < <(git rev-list --no-merges "${BASE_SHA}..${HEAD_SHA}")
+commits=$(git rev-list --no-merges "${BASE_SHA}..${HEAD_SHA}")
 
-if ((${#commits[@]} == 0)); then
+if [[ -z "$commits" ]]; then
   echo "No non-merge commits found in the pull request range."
   exit 0
 fi
 
 invalid=0
-for commit in "${commits[@]}"; do
+while IFS= read -r commit; do
   subject=$(git show -s --format=%s "$commit")
   if [[ ! "$subject" =~ $pattern ]]; then
     echo "Invalid commit subject (${commit:0:8}): $subject"
     invalid=1
   fi
-done
+done <<< "$commits"
 
 if ((invalid)); then
   echo "Use Conventional Commits: <type>[optional scope][!]: <description>."

@@ -2,7 +2,9 @@ name: Quality gate
 
 on:
   pull_request:
-    # Match the existing CI scope: stacked PRs validate locally until retargeted.
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  push:
     branches: [main]
 
 permissions:
@@ -11,12 +13,13 @@ permissions:
 jobs:
   quality:
     name: Go, .NET and coverage gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       - uses: actions/setup-go@v5
@@ -27,6 +30,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
+
+      - name: Show selected toolchains
+        run: |
+          go version
+          dotnet --version
 
       - name: Go formatting and vet
         working-directory: agent-go

@@ -66,6 +66,7 @@ BASE_SHA="${BASE_SHA:-$(git merge-base HEAD origin/main)}"
 HEAD_SHA="${HEAD_SHA:-$(git rev-parse HEAD)}"
 BRANCH_NAME="${BRANCH_NAME:-$(git branch --show-current)}"
 export BASE_SHA HEAD_SHA BRANCH_NAME
+export GOTOOLCHAIN=local
 
 run_step "commit subjects + branch name" bash tests/validate-commits.sh
 run_step "commit validator" bash .github/scripts/validate-commits.sh
@@ -77,41 +78,15 @@ run_step "deployment install/rollback offline test" bash tests/deploy/install-ro
 run_step "systemd credential staging/rotation test" bash tests/deploy/credentials.test.sh
 run_step "PostgreSQL backup/restore safety test" bash tests/deploy/postgres-backup-restore.test.sh
 
-step_shell() {
-    mapfile -t scripts < <(
-        {
-            git ls-files '*.sh' 'deploy/debian/service-scripts/hikablue-*'
-            printf '%s\n' \
-                deploy/debian/backup-postgres.sh \
-                deploy/debian/restore-postgres.sh \
-                deploy/debian/provision-credentials.sh \
-                tests/deploy/credentials.test.sh \
-                tests/deploy/postgres-backup-restore.test.sh
-        } | sort -u
-    )
-    for f in "${scripts[@]}"; do
-        case "$(head -1 "$f")" in
-            *bash*) bash -n "$f" ;;
-            *) sh -n "$f" ;;
-        esac
-    done
-    # Lint is a required check: when shellcheck is absent the check never ran,
-    # which must not count as an approval.
-    command -v shellcheck >/dev/null 2>&1 || {
-        echo "shellcheck not installed — lint cannot run" >&2
-        return 1
-    }
-    shellcheck -S warning "${scripts[@]}"
-}
-run_step "shell syntax + shellcheck" step_shell
+run_step "shell syntax + shellcheck" bash tests/check-shell.sh
 
 step_rust() {
     (
         cd engine-rust || exit 1
         cargo fmt --all -- --check &&
-            cargo clippy --all-targets -- -D warnings &&
-            cargo test &&
-            cargo build --release
+            cargo clippy --locked --all-targets -- -D warnings &&
+            cargo test --locked &&
+            cargo build --locked --release
     )
 }
 run_step "rust: fmt, clippy, test, release build" step_rust
@@ -123,7 +98,15 @@ step_go() {
     want=$(cat agent-go/.go-version)
     have=$(go version | awk '{sub(/^go/, "", $3); print $3}')
     [ "$have" = "$want" ] || { echo "go $want required by agent-go/.go-version (have $have)" >&2; return 1; }
-    (cd agent-go && gofmt -l . | grep -q . && return 1; go vet ./... && go test ./...)
+    (
+        cd agent-go || exit 1
+        unformatted=$(gofmt -l .) || exit 1
+        if [ -n "$unformatted" ]; then
+            printf 'Files needing gofmt:\n%s\n' "$unformatted"
+            exit 1
+        fi
+        go vet ./... && go test ./...
+    )
 }
 run_step "go: gofmt, vet, test" step_go
 
