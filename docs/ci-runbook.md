@@ -5,10 +5,15 @@
 On 2026-12-07 the GitHub API showed that the latest PR quality job and the
 latest Rust job on `main` both failed before receiving a runner. Their check
 annotations recorded an account lock due to billing. Both job responses
-had an empty runner name and no steps. The issue remains open pending a
-hosted run after billing recovery. [PR quality run](https://github.com/RondineleG/HiKablue/actions/runs/47478055404/job/145542127502)
+had an empty runner name and no steps. [PR quality run](https://github.com/RondineleG/HiKablue/actions/runs/47478055404/job/145542127502)
 · [main Rust run](https://github.com/RondineleG/HiKablue/actions/runs/47478144972/job/145542398328)
 · [issue #33 and billing deferral](https://github.com/RondineleG/HiKablue/issues/33#issuecomment-7493068297)
+
+GitHub allocated runners to [PR #43](https://github.com/RondineleG/HiKablue/pull/43)
+on 2026-12-07. The first Rust suite reached unit tests and failed because
+the runner's effective UID matched a UID the test assumed was unrelated.
+The fixture now chooses agent and unrelated UIDs distinct from the
+process owner. [Rust failure](https://github.com/RondineleG/HiKablue/actions/runs/47916554790/job/146967921559)
 
 Read the job and its annotations to distinguish setup failures from
 commands that actually ran. These requests are read-only.
