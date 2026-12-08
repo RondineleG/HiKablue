@@ -32,3 +32,27 @@ HTTP 401 indica acesso não autorizado.
 
 A validação administrativa também rejeita nomes de campos JWT repetidos e
 papéis duplicados. JWT significa JSON Web Token.
+
+## Auditoria transacional
+
+As duas mutações administrativas agora são confirmadas com seu registro de
+auditoria. O registro contém autor verificado, operação, alvo, resultado,
+horário e correlação. Aprovar um instantâneo também registra o motor, a
+revisão e o resumo. O [manual](../../docs/admin-audit.md) explica privacidade
+e acesso.
+
+```csharp
+        await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+```
+
+A primeira linha envia as alterações de sessão, fila e auditoria ao banco.
+A segunda confirma a transação compartilhada. Se uma falhar, a operação
+não informa sucesso. Execute como exercício o teste HTTP de falha de
+auditoria e confira a sessão pendente e a lista vazia após a inserção
+rejeitada. EF Core é o mapeador de dados do .NET. `db` é o contexto,
+`tx` a transação e `cancellationToken` sinaliza cancelamento.
+
+O teste de permissões do PostgreSQL verifica a inserção com o papel de
+execução, a leitura com o papel de revisão e a rejeição de atualizações,
+exclusões e truncamento da tabela.

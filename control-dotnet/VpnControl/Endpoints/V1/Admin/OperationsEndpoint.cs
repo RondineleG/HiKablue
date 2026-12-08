@@ -3,6 +3,7 @@ using VpnControl.Data;
 using VpnControl.Interfaces.Configuration;
 using VpnControl.Models;
 using VpnControl.Security;
+using VpnControl.Services;
 
 namespace VpnControl.Endpoints.V1.Admin;
 
@@ -41,6 +42,7 @@ public sealed class OperationsEndpoint : IEndpointAsync
         http.Response.Headers.CacheControl = "no-store";
         if (await AdminAuth.ResolveAsync(http, configuration, AdminCapability.Read) is null)
         {
+            await AdminAudit.DeniedAsync(http, "session_inventory", null, "authorization");
             return Results.Unauthorized();
         }
         var rows = await db.Sessions.AsNoTracking()

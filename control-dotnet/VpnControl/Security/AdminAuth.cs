@@ -53,16 +53,11 @@ internal static class AdminAuth
             return null;
         }
 
-        var authentication = await http.AuthenticateAsync(SessionIdentity.Scheme);
-        if (!authentication.Succeeded || authentication.Principal is not { } principal ||
-            authentication.Properties?.ExpiresUtc is not { } expires || expires <= DateTimeOffset.UtcNow ||
-            !HasUniqueTokenClaims(http.Request))
+        var principal = await VerifiedPrincipalAsync(http);
+        if (principal is null || Identity(principal) is not { } actor)
         {
             return null;
         }
-
-        var subject = SingleString(principal.FindAll("sub"), 256);
-        var issuer = SingleString(principal.FindAll("iss"), 512);
         var scopes = SingleString(principal.Claims.Where(claim => claim.Type is "scope" or "scp"), 1024,
             allowSpaces: true);
         var role = capability switch
@@ -74,13 +69,36 @@ internal static class AdminAuth
         };
         var roleClaim = config[Prefix + "RoleClaim"]!;
         var roles = principal.FindAll(roleClaim).ToArray();
-        return subject is not null && issuer is not null &&
-               scopes?.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        return scopes?.Split(' ', StringSplitOptions.RemoveEmptyEntries)
                    .Contains(config[Prefix + "Scope"], StringComparer.Ordinal) == true &&
                roles.All(claim => claim.ValueType == ClaimValueTypes.String && IsClaimValue(claim.Value, 128)) &&
                roles.Select(claim => claim.Value).Distinct(StringComparer.Ordinal).Count() == roles.Length &&
                roles.Any(claim => string.Equals(claim.Value, role, StringComparison.Ordinal))
-            ? new AdminActor(issuer, subject, role) : null;
+            ? actor with { Role = role } : null;
+    }
+
+    internal static async Task<AdminActor?> VerifiedIdentityAsync(HttpContext http, IConfiguration config)
+    {
+        if (config[Prefix + "Mode"] != "Oidc" || !SessionIdentity.Enabled(config))
+        {
+            return null;
+        }
+        return await VerifiedPrincipalAsync(http) is { } principal ? Identity(principal) : null;
+    }
+
+    private static async Task<ClaimsPrincipal?> VerifiedPrincipalAsync(HttpContext http)
+    {
+        var authentication = await http.AuthenticateAsync(SessionIdentity.Scheme);
+        return authentication.Succeeded && authentication.Properties?.ExpiresUtc > DateTimeOffset.UtcNow &&
+               HasUniqueTokenClaims(http.Request)
+            ? authentication.Principal : null;
+    }
+
+    private static AdminActor? Identity(ClaimsPrincipal principal)
+    {
+        var subject = SingleString(principal.FindAll("sub"), 256);
+        var issuer = SingleString(principal.FindAll("iss"), 512);
+        return subject is not null && issuer is not null ? new AdminActor(issuer, subject, "unassigned") : null;
     }
 
     private static bool HasUniqueTokenClaims(HttpRequest request)

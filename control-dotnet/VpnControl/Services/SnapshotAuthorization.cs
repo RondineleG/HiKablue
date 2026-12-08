@@ -4,11 +4,10 @@ using VpnControl.Proto;
 
 namespace VpnControl.Services;
 
-// The shared lab admin token identifies the administrator role. The audit
-// entry stays with its exact outbox snapshot, including after acknowledgement.
+// The attribution stays with its exact outbox snapshot, including after acknowledgement.
 internal sealed record SnapshotAuthorization(
     string NodeId, string BackendInstanceId, long Revision, string Sha256,
-    string AuthorizedBy, string Reason, DateTimeOffset AuthorizedAt)
+    string AuthorizedBy, string Reason, DateTimeOffset AuthorizedAt, string? Issuer = null)
 {
     public const string PropertyName = "force_authorization";
 
@@ -18,7 +17,9 @@ internal sealed record SnapshotAuthorization(
             value.Deserialize<SnapshotAuthorization>() is not { } authorization ||
             authorization.NodeId != command.NodeId ||
             authorization.BackendInstanceId != command.BackendInstanceId ||
-            authorization.AuthorizedBy != "lab-admin" || string.IsNullOrWhiteSpace(authorization.Reason) ||
+            string.IsNullOrWhiteSpace(authorization.AuthorizedBy) ||
+            (string.IsNullOrWhiteSpace(authorization.Issuer) && authorization.AuthorizedBy != "lab-admin") ||
+            string.IsNullOrWhiteSpace(authorization.Reason) ||
             authorization.AuthorizedAt == default ||
             (ulong)authorization.Revision != command.Revision ||
             snapshot.Revision != command.Revision ||
