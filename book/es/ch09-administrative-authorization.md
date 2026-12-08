@@ -49,3 +49,22 @@ no comunica éxito. Ejecuta como ejercicio la prueba HTTP de fallo de
 auditoría y comprueba la sesión pendiente y la lista vacía tras rechazarse
 la inserción. EF Core es el mapeador de datos de .NET. `db` es el contexto,
 `tx` la transacción y `cancellationToken` indica cancelación.
+
+## Inicio de sesión del panel con PKCE
+
+El navegador conserva un estado breve y un verificador durante la
+redirección. Consume ambos antes de canjear el código y mantiene el token
+en memoria. El [manual](../../deploy/debian/README.md#operations-dashboard-and-owner-quota)
+indica la redirección y los destinos autorizados del emisor.
+
+```javascript
+    const state = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+```
+
+La primera línea crea el estado aleatorio de retorno. La segunda crea un
+verificador PKCE independiente. El navegador envía un desafío SHA-256 y
+luego demuestra que tiene el verificador. Ejecuta la prueba de estado
+incorrecto. Debe haber cero canjes. PKCE es Proof Key for Code Exchange,
+S256 es el método de desafío SHA-256 y `base64Url` codifica bytes para
+una URL. El token se borra al cerrar la sesión o al vencer.
