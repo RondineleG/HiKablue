@@ -30,6 +30,9 @@ dentro do escopo. `principal` contém os atributos autenticados.
 `SingleString` rejeita atributos duplicados, malformados ou muito longos.
 HTTP 401 indica acesso não autorizado.
 
+A validação administrativa também rejeita nomes de campos JWT repetidos e
+papéis duplicados. JWT significa JSON Web Token.
+
 ## Auditoria transacional
 
 As duas mutações administrativas agora são confirmadas com seu registro de

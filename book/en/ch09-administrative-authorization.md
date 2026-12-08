@@ -33,6 +33,9 @@ operation within that scope. `principal` contains the authenticated
 claims. `SingleString` rejects duplicate, malformed or oversized claims.
 HTTP 401 is an unauthorized response.
 
+Administrative validation also rejects repeated JWT field names and duplicate
+entries in the role claim. JWT stands for JSON Web Token.
+
 ## Transactional audit
 
 Both administrative mutations now commit with their audit record. The record
