@@ -834,6 +834,34 @@ if [ "$REKEY_A" = 1 ]; then
     esac
 
     if [ "$MODE" = database-restore ]; then
+        log "record a committed administrative revocation before backing up the database"
+        create_session backup-audit "$RUN_DIR/backup-audit.json" 180
+        BACKUP_AUDIT_SESSION=$(jq -er '.data.sessionId' "$RUN_DIR/backup-audit.json")
+        api -X DELETE "$CTRL_URL/v1/sessions/$BACKUP_AUDIT_SESSION" \
+            -H "X-Admin-Token: $ADMIN_TOKEN" >/dev/null ||
+            fail "administrative revocation failed before backup"
+        backup_audit_state() {
+            psql_lab "
+                select audit.id, audit.correlation_id, audit.actor_subject, audit.reason
+                from admin_audit audit
+                join sessions session on session.session_id = audit.target_id
+                join outbox command on command.payload->>'session_id' = session.session_id::text
+                where session.session_id = '$BACKUP_AUDIT_SESSION'
+                  and session.status = 'Revoked'
+                  and audit.operation = 'session_revoke' and audit.outcome = 'committed'
+                  and audit.actor_subject = 'lab-admin'
+                  and command.command_type = 'RevokePeer' and command.status = 'acked'
+                  and not exists (select from ip_leases where session_id = session.session_id)
+            "
+        }
+        backup_audit_acknowledged() {
+            [ -n "$(backup_audit_state)" ]
+        }
+        wait_for_tenths 200 backup_audit_acknowledged ||
+            fail "backup fixture did not commit and acknowledge the audited revocation"
+        BACKUP_AUDIT_STATE=$(backup_audit_state)
+        [[ "$BACKUP_AUDIT_STATE" != *$'\n'* ]] || fail "backup fixture has duplicate revocation evidence"
+
         log "save the initial active sessions and advance the live epoch allocator"
         PGHOST=127.0.0.1 PGUSER=$(id -un) PGPORT=$PGPORT PATH="$PGBIN:$PATH" \
             deploy/debian/backup-postgres.sh --database "$DB_NAME" --output-dir "$RUN_DIR/backup"
@@ -937,6 +965,7 @@ if [ "$REKEY_A" = 1 ]; then
 
     if [ "$MODE" = database-restore ]; then
         log "restore the older backup with client A still running"
+        APPLICATION_RESTORE_START=$(python3 -c 'import time; print(time.monotonic_ns() // 1_000_000)')
         stop_agent
         stop_exit_engine
         kill_user_pid "$CTRL_PID"
@@ -949,6 +978,11 @@ if [ "$REKEY_A" = 1 ]; then
                 --backup-dir "$RUN_DIR/backup" --confirm-database "$DB_NAME"
         [ "$(psql_lab "select status from sessions where session_id='$A_ID'")" = Active ] ||
             fail "the older backup did not contain A's active snapshot"
+        [ "$(backup_audit_state)" = "$BACKUP_AUDIT_STATE" ] ||
+            fail "backup restore changed the audit, session, lease or outbox state"
+        [ "$(psql_lab "select count(*) from sessions where owner_subject like 'later-%'")" = 0 ] ||
+            fail "backup restore unexpectedly included sessions created after the backup"
+        echo "  OBSERVED: audit record and acknowledged revocation survived restore; two later sessions were absent"
 
         start_control "$RUN_DIR/control-restored.log"
         RESTORE_STATUS=$(curl --cacert "$RUN_DIR/pki/ca/ca.crt" -sS -o /dev/null \
@@ -972,6 +1006,9 @@ if [ "$REKEY_A" = 1 ]; then
         wait_for_tenths 100 curl_client_fast "$NS_A" || fail "restored session did not recover HTTP connectivity"
         [ "$(curl_client_fast "$NS_A")" = hikablue-m4-ok ] || fail "restored session received a different HTTP body"
         echo "  OBSERVED: same session, token, IP and lease restored HTTP at epoch $RESTORED_A_EPOCH (previously $NEW_A_EPOCH)"
+        APPLICATION_RESTORE_END=$(python3 -c 'import time; print(time.monotonic_ns() // 1_000_000)')
+        printf 'APPLICATION RESTORE LAB: HTTP recovery=%s ms; two post-backup sessions absent; audited revocation preserved\n' \
+            "$((APPLICATION_RESTORE_END - APPLICATION_RESTORE_START))"
     fi
 
     stop_client client-a KILL
