@@ -20,6 +20,7 @@ The node registry expires stale nodes independently of the intake protocol.
 ```bash
 bash tests/lab/session-e2e.sh --telemetry
 bash tests/lab/session-e2e.sh --drop
+bash tests/lab/session-e2e.sh --expire-restart
 bash tests/deploy/credentials.test.sh
 ```
 

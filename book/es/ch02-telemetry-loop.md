@@ -333,3 +333,7 @@ ejecuta la prueba de contrato HTTP y compara el 404 de la ruta anterior con
 el 200 del punto de vida. HTTP 404 indica que el recurso no existe. mTLS es
 seguridad de transporte mutua, NodeChannel es el flujo gRPC autenticado y
 `app.Configuration` contiene la configuración.
+
+El laboratorio alojado de NodeChannel comprueba la telemetría, la
+recuperación tras una interrupción del flujo y la caducidad local de sesiones
+al reiniciar el agente.

@@ -49,3 +49,7 @@ jobs:
           fi
       - name: Observe telemetry on the isolated NodeChannel
         run: bash tests/lab/session-e2e.sh --telemetry
+      - name: Verify reconciliation after control-stream interruption
+        run: bash tests/lab/session-e2e.sh --drop
+      - name: Verify local expiry across an agent restart
+        run: bash tests/lab/session-e2e.sh --expire-restart
