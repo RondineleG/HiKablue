@@ -85,3 +85,9 @@ confirmed revocation, and cleaned up the service's resources.
 ## Revisions
 
 - `r0` — Record the full-tunnel policy, client recovery, node metrics and deployment profile. Network acceptance on the intended deployment still needs an authorized test there.
+
+## Target-network acceptance
+
+Run the split, full, and signed OIDC lab modes before testing the target topology. Agree on the approved endpoints, synthetic workload, fault window, thresholds, and rollback. Complete the observation matrix with measured probe latency, throughput, roaming and cleanup. The Codex run stopped at the missing WireGuard tools check. The target run is pending.
+
+Read the [acceptance record](../../docs/wireguard-network-acceptance.md). For the exercise, pick the test-service address and the outer UDP endpoint from your approved plan. On a split tunnel, compare the devices printed by `ip -4 route get ADDRESS` with the baseline. The first should use the tunnel and the second the underlay. The command asks the kernel to resolve one IPv4 route. OIDC is OpenID Connect, the identity layer used in the signed-token lab.

@@ -127,3 +127,9 @@ The client refuses the configuration before installing the interface.
 - `r0` — Deliver public-key provisioning, a kernel WireGuard backend and
   an IPv4 split route. Record the isolated two-client HTTP and revocation
   exercise. Full tunneling has its own DNS, IPv6, NAT, and route tests.
+
+## Target-network acceptance
+
+Run the split, full, and signed OIDC lab modes before testing the target topology. Agree on the approved endpoints, synthetic workload, fault window, thresholds, and rollback. Complete the observation matrix with measured probe latency, throughput, roaming and cleanup. The Codex run stopped at the missing WireGuard tools check. The target run is pending.
+
+Read the [acceptance record](../../docs/wireguard-network-acceptance.md). For the exercise, pick the test-service address and the outer UDP endpoint from your approved plan. On a split tunnel, compare the devices printed by `ip -4 route get ADDRESS` with the baseline. The first should use the tunnel and the second the underlay. The command asks the kernel to resolve one IPv4 route. OIDC is OpenID Connect, the identity layer used in the signed-token lab.

@@ -129,3 +129,9 @@ El cliente rechaza la configuración antes de instalar la interfaz.
   WireGuard del kernel y el túnel dividido IPv4. Registra HTTP y
   revocación con dos clientes aislados. El túnel completo tiene pruebas
   separadas de DNS, IPv6, NAT y rutas.
+
+## Aceptación en la red de destino
+
+Ejecuta los modos aislados dividido, completo y OIDC firmado antes de probar la topología de destino. Acuerda los destinos autorizados, los datos sintéticos, el período de fallos, los umbrales y la reversión. Completa la matriz con medidas de latencia, caudal, itinerancia y limpieza. La prueba de Codex se detuvo al faltar las herramientas de WireGuard. La prueba de destino está pendiente.
+
+Lee el [registro de aceptación](../../docs/wireguard-network-acceptance.md). Como ejercicio, elige la dirección del servicio y el destino UDP externo del plan autorizado. Con el túnel dividido, compara las interfaces que muestra `ip -4 route get ADDRESS` con la referencia. La primera debe usar el túnel y la segunda la red subyacente. El comando solicita al núcleo que resuelva una ruta IPv4. OIDC es OpenID Connect, la capa de identidad de la prueba con tokens firmados.

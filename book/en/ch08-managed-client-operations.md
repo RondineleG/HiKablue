@@ -104,3 +104,9 @@ test row. Reproduce both checks using the
 [managed operations procedure](../../deploy/debian/README.md#reproduce-managed-operations).
 The network timings are laboratory measurements. Set the intended network's
 throughput, recovery, identity provider, and CA requirements before acceptance.
+
+## Target-network acceptance
+
+Run the split, full, and signed OIDC lab modes before testing the target topology. Agree on the approved endpoints, synthetic workload, fault window, thresholds, and rollback. Complete the observation matrix with measured probe latency, throughput, roaming and cleanup. The Codex run stopped at the missing WireGuard tools check. The target run is pending.
+
+Read the [acceptance record](../../docs/wireguard-network-acceptance.md). For the exercise, pick the test-service address and the outer UDP endpoint from your approved plan. On a split tunnel, compare the devices printed by `ip -4 route get ADDRESS` with the baseline. The first should use the tunnel and the second the underlay. The command asks the kernel to resolve one IPv4 route. OIDC is OpenID Connect, the identity layer used in the signed-token lab.
