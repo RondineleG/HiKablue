@@ -41,7 +41,9 @@ before publication.
 
 The signed inventory covers the source dependency graph, including test
 dependencies. The package gate compares dependency names and versions from
-Cargo.lock, go.mod and both NuGet lockfiles with the CycloneDX package URLs.
+Cargo.lock, go.mod, both NuGet lockfiles and the dashboard fixture's npm
+lockfile with the CycloneDX package URLs. The npm development dependencies
+are included because they participate in dashboard verification.
 A missing direct or transitive coordinate blocks packaging. The inventory
 does not enumerate every host OS library or prove exact
 runtime reachability. Retain the bundles with the archive and record

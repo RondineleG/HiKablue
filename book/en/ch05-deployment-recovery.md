@@ -724,4 +724,4 @@ attestation is a signed statement. The `--bundle` flag points to the
 stored proof. `trust` carries the expected repository, workflow and revision.
 
 The package gate checks that CycloneDX contains every locked dependency name
-and version from Cargo, Go and both NuGet projects.
+and version from Cargo, Go, both NuGet projects and the dashboard test fixture.

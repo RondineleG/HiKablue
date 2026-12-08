@@ -742,4 +742,5 @@ demuestra el vínculo con el origen. `--bundle` indica la prueba
 guardada y `trust` contiene repositorio, flujo y revisión esperados.
 
 El control de empaquetado comprueba que CycloneDX incluya los nombres y las
-versiones de todas las dependencias fijadas de Cargo, Go y ambos proyectos NuGet.
+versiones de todas las dependencias fijadas de Cargo, Go, ambos proyectos NuGet
+y la prueba del panel.

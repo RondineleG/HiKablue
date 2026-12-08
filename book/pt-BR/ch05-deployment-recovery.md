@@ -733,4 +733,5 @@ a origem. `--bundle` aponta para a comprovação e `trust` contém o
 repositório, o fluxo e a revisão esperados.
 
 A verificação do pacote confirma que o CycloneDX inclui os nomes e as versões
-de todas as dependências fixadas do Cargo, Go e dos dois projetos NuGet.
+de todas as dependências fixadas do Cargo, Go, dos dois projetos NuGet
+e da prova do painel.

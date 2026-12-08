@@ -18,7 +18,7 @@ name="hikablue-$version-linux-amd64"
 CI=true GOTOOLCHAIN=local bash deploy/debian/build-release.sh --version "$version" --output "$stage/$name"
 mkdir "$stage/source"
 git archive HEAD | tar -x -C "$stage/source"
-trivy fs --config '' --ignorefile '' --skip-version-check --format cyclonedx \
+trivy fs --config '' --ignorefile '' --skip-version-check --include-dev-deps --format cyclonedx \
     --output "$destination/$name.cdx.json" "$stage/source"
 python3 tests/release-security/check-sbom.py "$destination/$name.cdx.json" "$stage/source"
 tar -C "$stage" --sort=name --numeric-owner --owner=0 --group=0 -czf "$destination/$name.tar.gz" "$name"

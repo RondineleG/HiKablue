@@ -47,6 +47,12 @@ def locked_packages(source):
                 if node["type"] != "Project"
             )
 
+    dashboard_lock = source / "tests/dashboard/package-lock.json"
+    for location, node in json.loads(dashboard_lock.read_bytes())["packages"].items():
+        if location:
+            name = node.get("name") or location.rsplit("node_modules/", 1)[-1]
+            yield package_key("npm", name, node["version"])
+
 
 def main(report, source):
     bom = json.loads(report.read_bytes())
@@ -54,7 +60,7 @@ def main(report, source):
         sys.exit("Invalid CycloneDX inventory header")
     expected = set(locked_packages(source))
     inventory = {package_url(component.get("purl", "")) for component in bom["components"]}
-    for kind in ("cargo", "golang", "nuget"):
+    for kind in ("cargo", "golang", "nuget", "npm"):
         if not any(item[0] == kind for item in expected):
             sys.exit(f"No {kind} dependencies found in committed manifests")
     if missing := expected - inventory:
