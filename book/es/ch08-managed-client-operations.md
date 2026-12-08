@@ -106,3 +106,44 @@ recuperó una fila de prueba. Repite ambos ejercicios con el
 [procedimiento de operaciones](../../deploy/debian/README.md#reproduce-managed-operations).
 Las mediciones son del laboratorio. Define los requisitos de caudal,
 recuperación, emisor y CA de la red de destino antes de su aceptación.
+
+## Análisis de dependencias y secretos
+
+Una dependencia puede introducir una vulnerabilidad aunque el código de la
+aplicación permanezca igual. Trivy inventaría las dependencias de Cargo, Go y
+NuGet declaradas en el estado confirmado del repositorio. Busca patrones de
+credenciales en ese mismo estado. El flujo se ejecuta en solicitudes de
+cambio, cambios en main y semanalmente.
+
+Lee [la política](../../tests/security/policy.py) en este orden.
+
+```python
+        if result.get("Packages"):
+            inventories.add(target)
+```
+
+La primera línea comprueba que la lista de paquetes tenga elementos. La
+segunda registra el manifiesto analizado. Un inventario ausente bloquea el
+control, incluso si el informe es válido. Los avisos altos, críticos y sin
+gravedad conocida lo bloquean salvo excepción exacta y de duración limitada
+aprobada por un responsable. Los hallazgos de secretos siempre lo bloquean.
+
+En Linux x86-64, sigue el [manual](../../docs/ci-runbook.md#dependency-and-secret-scanning)
+para instalar y ejecutar el analizador. Prueba la política con este comando
+y lee la prueba que cambia la fecha de la excepción. Predice qué sucede
+cuando vence hoy. La prueba comprueba que el control falla.
+
+```bash
+python3 -B -m unittest discover -s tests/security -p '*_test.py'
+```
+
+Si el análisis falla, revisa el acceso a la base de avisos. Un resultado
+satisfactorio cubre el estado confirmado y las vulnerabilidades conocidas.
+
+**Glosario.** Trivy es el analizador. Un aviso describe una vulnerabilidad
+conocida. Cargo, los módulos de Go y NuGet gestionan dependencias de Rust,
+Go y .NET. Un archivo de bloqueo registra las versiones resueltas.
+`result` describe el objetivo, `Packages` enumera sus dependencias e
+`inventories` registra los objetivos analizados. `python3` abre Python,
+`-B` omite los archivos de bytecode, `-m unittest` ejecuta las pruebas y
+`discover -s -p` selecciona el directorio inicial y el patrón de nombres.
