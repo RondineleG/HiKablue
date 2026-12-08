@@ -29,3 +29,6 @@ delimita o uso. O público identifica a API. Um papel concede uma operação
 dentro do escopo. `principal` contém os atributos autenticados.
 `SingleString` rejeita atributos duplicados, malformados ou muito longos.
 HTTP 401 indica acesso não autorizado.
+
+A validação administrativa também rejeita nomes de campos JWT repetidos e
+papéis duplicados. JWT significa JSON Web Token.

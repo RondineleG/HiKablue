@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.IdentityModel.Tokens;
 
 namespace VpnControl.Security;
 
@@ -53,7 +55,8 @@ internal static class AdminAuth
 
         var authentication = await http.AuthenticateAsync(SessionIdentity.Scheme);
         if (!authentication.Succeeded || authentication.Principal is not { } principal ||
-            authentication.Properties?.ExpiresUtc is not { } expires || expires <= DateTimeOffset.UtcNow)
+            authentication.Properties?.ExpiresUtc is not { } expires || expires <= DateTimeOffset.UtcNow ||
+            !HasUniqueTokenClaims(http.Request))
         {
             return null;
         }
@@ -75,8 +78,33 @@ internal static class AdminAuth
                scopes?.Split(' ', StringSplitOptions.RemoveEmptyEntries)
                    .Contains(config[Prefix + "Scope"], StringComparer.Ordinal) == true &&
                roles.All(claim => claim.ValueType == ClaimValueTypes.String && IsClaimValue(claim.Value, 128)) &&
+               roles.Select(claim => claim.Value).Distinct(StringComparer.Ordinal).Count() == roles.Length &&
                roles.Any(claim => string.Equals(claim.Value, role, StringComparison.Ordinal))
             ? new AdminActor(issuer, subject, role) : null;
+    }
+
+    private static bool HasUniqueTokenClaims(HttpRequest request)
+    {
+        // Inspect the verified JWT's payload because the token parser can coalesce claim names.
+        var authorization = request.Headers.Authorization;
+        if (authorization.Count != 1 || authorization[0] is not { } header ||
+            !header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ||
+            header["Bearer ".Length..].Trim().Split('.') is not [_, var payload, _])
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(Base64UrlEncoder.DecodeBytes(payload));
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            return document.RootElement.ValueKind == JsonValueKind.Object &&
+                   document.RootElement.EnumerateObject().All(claim => names.Add(claim.Name));
+        }
+        catch (Exception exception) when (exception is FormatException or JsonException)
+        {
+            return false;
+        }
     }
 
     private static DateTimeOffset? Cutoff(IConfiguration config) =>

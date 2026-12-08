@@ -32,3 +32,6 @@ limits the intended use. The audience identifies the API. A role grants an
 operation within that scope. `principal` contains the authenticated
 claims. `SingleString` rejects duplicate, malformed or oversized claims.
 HTTP 401 is an unauthorized response.
+
+Administrative validation also rejects repeated JWT field names and duplicate
+entries in the role claim. JWT stands for JSON Web Token.

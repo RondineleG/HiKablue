@@ -29,3 +29,6 @@ La audiencia identifica la API. Un rol concede una operación en el ámbito.
 `principal` contiene los atributos autenticados. `SingleString` rechaza
 atributos duplicados, incorrectos o demasiado largos. HTTP 401 indica
 acceso no autorizado.
+
+La validación administrativa también rechaza nombres de campos JWT repetidos
+y roles duplicados. JWT significa JSON Web Token.
