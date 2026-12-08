@@ -20,7 +20,7 @@ mkdir "$stage/source"
 git archive HEAD | tar -x -C "$stage/source"
 trivy fs --config '' --ignorefile '' --skip-version-check --format cyclonedx \
     --output "$destination/$name.cdx.json" "$stage/source"
-python3 tests/release-security/check-sbom.py "$destination/$name.cdx.json"
+python3 tests/release-security/check-sbom.py "$destination/$name.cdx.json" "$stage/source"
 tar -C "$stage" --sort=name --numeric-owner --owner=0 --group=0 -czf "$destination/$name.tar.gz" "$name"
 (
     cd "$destination"

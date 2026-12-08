@@ -731,3 +731,6 @@ algoritmo de resumo seguro, SBOM é o inventário de componentes e
 CycloneDX é seu formato. Uma declaração assinada prova o vínculo com
 a origem. `--bundle` aponta para a comprovação e `trust` contém o
 repositório, o fluxo e a revisão esperados.
+
+A verificação do pacote confirma que o CycloneDX inclui os nomes e as versões
+de todas as dependências fixadas do Cargo, Go e dos dois projetos NuGet.

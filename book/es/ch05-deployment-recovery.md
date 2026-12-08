@@ -740,3 +740,6 @@ modificados. SHA es un algoritmo de resumen seguro, SBOM es un inventario
 de componentes y CycloneDX es su formato. Una declaración firmada
 demuestra el vínculo con el origen. `--bundle` indica la prueba
 guardada y `trust` contiene repositorio, flujo y revisión esperados.
+
+El control de empaquetado comprueba que CycloneDX incluya los nombres y las
+versiones de todas las dependencias fijadas de Cargo, Go y ambos proyectos NuGet.

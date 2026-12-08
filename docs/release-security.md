@@ -40,7 +40,10 @@ systemd upgrade exercise should be run against the approved candidate
 before publication.
 
 The signed inventory covers the source dependency graph, including test
-dependencies. It does not enumerate every host OS library or prove exact
+dependencies. The package gate compares dependency names and versions from
+Cargo.lock, go.mod and both NuGet lockfiles with the CycloneDX package URLs.
+A missing direct or transitive coordinate blocks packaging. The inventory
+does not enumerate every host OS library or prove exact
 runtime reachability. Retain the bundles with the archive and record
 the trusted revision and verification result in the maintenance record.
 

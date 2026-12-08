@@ -722,3 +722,6 @@ case. It must reject the edited bytes. SHA is a Secure Hash Algorithm,
 SBOM is a Software Bill of Materials, CycloneDX is its format, and an
 attestation is a signed statement. The `--bundle` flag points to the
 stored proof. `trust` carries the expected repository, workflow and revision.
+
+The package gate checks that CycloneDX contains every locked dependency name
+and version from Cargo, Go and both NuGet projects.
