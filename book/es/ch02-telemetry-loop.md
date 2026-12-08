@@ -333,3 +333,6 @@ recolección ausente no crea un recuento de nodos degradados. Prometheus
 recolecta métricas, Grafana las muestra y `promtool` comprueba reglas.
 Una medida instantánea puede subir o bajar. `cutoff` delimita la vigencia
 del latido.
+
+El ejercicio de alertas también comprueba que los avisos de recolección,
+base de datos y nodos se resuelvan cuando se recupera la señal correspondiente.

@@ -5,7 +5,7 @@ tests:
   - interval: 15s
     input_series:
       - series: 'up{job="hikablue-control",instance="test"}'
-        values: '1 1 0+0x8'
+        values: '1 1 0+0x8 1+0x4'
       - series: 'hikablue_database_up{job="hikablue-control",instance="test"}'
         values: '1 1 stale _ _ _ _ _ _ _ _'
       - series: 'hikablue_nodes_healthy{job="hikablue-control",instance="test"}'
@@ -22,16 +22,19 @@ tests:
       - eval_time: 2m
         alertname: HiKablueNoHealthyNodes
         exp_alerts: []
+      - eval_time: 3m
+        alertname: HiKablueScrapeUnavailable
+        exp_alerts: []
   - interval: 15s
     input_series:
       - series: 'up{job="hikablue-control",instance="test"}'
-        values: '1+0x12'
+        values: '1+0x16'
       - series: 'hikablue_database_up{job="hikablue-control",instance="test"}'
-        values: '1 0+0x12'
+        values: '1 0+0x12 1+0x3'
       - series: 'hikablue_nodes_healthy{job="hikablue-control",instance="test"}'
-        values: '1 0+0x12'
+        values: '1 0+0x12 1+0x3'
       - series: 'hikablue_nodes_stale{job="hikablue-control",instance="test"}'
-        values: '0 1+0x12'
+        values: '0 1+0x12 0+0x3'
     alert_rule_test:
       - eval_time: 2m30s
         alertname: HiKablueDatabaseUnavailable
@@ -48,6 +51,15 @@ tests:
         exp_alerts:
           - exp_labels: {job: hikablue-control, instance: test, severity: warning}
             exp_annotations: {summary: At least one registered HiKablue node stopped reporting}
+      - eval_time: 4m
+        alertname: HiKablueDatabaseUnavailable
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: HiKablueNoHealthyNodes
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: HiKablueNodeTelemetryStale
+        exp_alerts: []
   - interval: 15s
     alert_rule_test:
       - eval_time: 2m

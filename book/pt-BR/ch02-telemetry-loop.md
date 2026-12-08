@@ -326,3 +326,6 @@ aqueles que reportaram um motor saudável. Execute
 ausente dispara sem criar uma contagem de nós degradados. Prometheus
 coleta métricas, Grafana as exibe e `promtool` testa regras. Uma medida
 instantânea pode subir ou cair. `cutoff` é o limite de validade do heartbeat.
+
+O exercício de alertas também verifica se os alertas de coleta, banco de
+dados e nós são encerrados após a recuperação do sinal correspondente.

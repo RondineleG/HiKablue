@@ -314,3 +314,6 @@ In the stale-scrape case, check that the scrape alert fires without creating
 an unhealthy-node count. Prometheus collects metrics, Grafana displays
 them, and `promtool` tests rules. A gauge is a snapshot that may increase
 or decrease. `cutoff` is the oldest heartbeat timestamp still considered recent.
+
+The alert-rule exercise also checks that scrape, database and node alerts
+clear after the corresponding signal recovers.

@@ -45,7 +45,8 @@ backup archives or publish their paths.
 
 Run these commands with Prometheus 3 and the scraper's real credential
 files in place. The rule fixture covers healthy scrape, missing or failed
-scrape, database failure, and unhealthy or stale node data.
+scrape, database failure, and unhealthy or stale node data. It verifies
+that scrape, database and node alerts clear when their input recovers.
 
 ```bash
 cd deploy/monitoring
