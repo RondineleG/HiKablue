@@ -39,7 +39,7 @@ public sealed class OperationsEndpoint : IEndpointAsync
         HttpContext http, IConfiguration configuration, ControlDbContext db, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
-        if (!AdminAuth.IsAuthorized(http.Request, configuration))
+        if (await AdminAuth.ResolveAsync(http, configuration, AdminCapability.Read) is null)
         {
             return Results.Unauthorized();
         }

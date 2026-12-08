@@ -42,6 +42,8 @@ public sealed class SessionHttpTests : IAsyncLifetime
                 configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["VpnControl:HeartbeatToken"] = "tok",
+                    ["VpnControl:AdminAuthentication:Mode"] = "Legacy",
+                    ["VpnControl:AdminAuthentication:LegacyUntilUtc"] = "2099-01-01T00:00:00Z",
                     ["VpnControl:AdminToken"] = AdminToken,
                     ["VpnControl:IpPoolCidr"] = "10.77.0.0/24",
                     ["VpnControl:SessionTokenSecret"] = "0123456789abcdef0123456789abcdef",
@@ -137,6 +139,88 @@ public sealed class SessionHttpTests : IAsyncLifetime
             }
             return Task.FromResult(response);
         }
+    }
+
+    [Fact]
+    public async Task AdministrativeOidcReadsRequireVerifiedScopeSubjectAndReaderRole()
+    {
+        const string issuer = "https://issuer.example.test";
+        const string audience = "hikablue-api";
+        using var rsa = RSA.Create(2048);
+        var key = new RsaSecurityKey(rsa) { KeyId = "admin-test-key" };
+        var oidc = new OidcFixture(issuer, key);
+        using var factory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["VpnControl:UserAuthentication:Enabled"] = "true",
+                    ["VpnControl:UserAuthentication:Authority"] = issuer,
+                    ["VpnControl:UserAuthentication:Audience"] = audience,
+                    ["VpnControl:UserAuthentication:RequiredScope"] = "vpn.sessions",
+                    ["VpnControl:NodePools:edge-1"] = "10.77.10.0/24",
+                    ["VpnControl:AdminAuthentication:Mode"] = "Oidc",
+                    ["VpnControl:AdminAuthentication:Scope"] = "vpn.admin",
+                    ["VpnControl:AdminAuthentication:RoleClaim"] = "roles"
+                }));
+            builder.ConfigureServices(services => services.Configure<JwtBearerOptions>(
+                "SessionAccessToken", options => options.BackchannelHttpHandler = oidc));
+        });
+        using var client = factory.CreateClient();
+
+        string Token(string? role = "vpn-operations-reader", string? scope = "vpn.admin",
+            string tokenIssuer = issuer, string tokenAudience = audience, bool expired = false,
+            bool ambiguousSubject = false, bool duplicateRole = false)
+        {
+            var claims = new List<Claim> { new("sub", "operator") };
+            if (ambiguousSubject)
+            {
+                claims.Add(new Claim("sub", "second-subject"));
+            }
+            if (role is not null)
+            {
+                claims.Add(new Claim("roles", role));
+                if (duplicateRole)
+                {
+                    claims.Add(new Claim("roles", role));
+                }
+            }
+            if (scope is not null)
+            {
+                claims.Add(new Claim("scope", scope));
+            }
+            return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
+                tokenIssuer, tokenAudience, claims, DateTime.UtcNow.AddMinutes(-5),
+                expired ? DateTime.UtcNow.AddSeconds(-3) : DateTime.UtcNow.AddMinutes(5),
+                new SigningCredentials(key, SecurityAlgorithms.RsaSha256)));
+        }
+
+        async Task<HttpStatusCode> Request(HttpMethod method, string path, string? token, object? body = null)
+        {
+            using var request = Req(method, path, admin: true, body: body);
+            if (token is not null)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            }
+            using var response = await client.SendAsync(request);
+            return response.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, await Request(HttpMethod.Get, "/v1/nodes", Token()));
+        foreach (var rejected in new[] {
+            null, "invalid", Token(role: null), Token("ordinary-user"),
+            Token("vpn-session-operator"), Token("vpn-snapshot-approver"),
+            Token(scope: null), Token(scope: "vpn.sessions"), Token(ambiguousSubject: true),
+            Token(tokenIssuer: "https://other.example.test"), Token(tokenAudience: "other-api"),
+            Token(expired: true), Token(duplicateRole: true)
+        })
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, await Request(HttpMethod.Get, "/v1/nodes", rejected));
+        }
+        Assert.Equal(HttpStatusCode.Unauthorized, await Request(
+            HttpMethod.Delete, $"/v1/sessions/{Guid.NewGuid()}", Token("vpn-session-operator")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Request(HttpMethod.Post,
+            $"/v1/nodes/edge-1/snapshots/{Guid.NewGuid()}/authorize", Token("vpn-snapshot-approver"), new { }));
     }
 
     [Fact]

@@ -19,20 +19,20 @@ public sealed class GetNodesEndpoint : BaseEndPoint<Node>, IEndpointAsync
         ConfigureEndpoint(app.MapGet(Route, HandleAsync))
             .WithName("GetNodesV1")
             .WithSummary("List nodes")
-            .WithDescription("Lists nodes in the heartbeat registry. Requires X-Admin-Token.")
+            .WithDescription("Lists nodes in the heartbeat registry. Requires administrative read access.")
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status200OK);
 
         return Task.CompletedTask;
     }
 
-    private static Task<IResult> HandleAsync(
+    private static async Task<IResult> HandleAsync(
         HttpContext http,
         [FromServices] IGetNodesUseCase useCase,
         [FromServices] IConfiguration configuration,
         [FromServices] ILoggerFactory loggerFactory) =>
-        AdminAuth.IsAuthorized(http.Request, configuration)
-            ? HandleUseCase(useCase, new GetNodesRequest(),
+        await AdminAuth.ResolveAsync(http, configuration, AdminCapability.Read) is not null
+            ? await HandleUseCase(useCase, new GetNodesRequest(),
                 loggerFactory.CreateLogger<GetNodesEndpoint>(), http.RequestAborted)
-            : Task.FromResult(Results.Unauthorized());
+            : Results.Unauthorized();
 }
