@@ -1,16 +1,93 @@
+using System.Globalization;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
+
 namespace VpnControl.Security;
 
-public static class AdminAuth
-{
-    public const string ConfigKey = "VpnControl:AdminToken";
-    public const string HeaderName = "X-Admin-Token";
+internal enum AdminCapability { Read, Revoke, ApproveSnapshot }
 
-    public static bool IsAuthorized(HttpRequest request, IConfiguration configuration)
+public sealed record AdminActor(string Issuer, string Subject, string Role);
+
+internal static class AdminAuth
+{
+    internal const string Prefix = "VpnControl:AdminAuthentication:";
+    internal const string HeaderName = "X-Admin-Token";
+    private const string ConfigKey = "VpnControl:AdminToken";
+
+    internal static void Validate(IConfiguration config)
     {
-        var expected = configuration[ConfigKey];
-        return !string.IsNullOrWhiteSpace(expected) &&
-               request.Headers.TryGetValue(HeaderName, out var provided) &&
-               provided.Count == 1 &&
-               HeartbeatAuth.Matches(provided[0], expected);
+        switch (config[Prefix + "Mode"] ?? "Disabled")
+        {
+            case "Disabled":
+                return;
+            case "Legacy" when !string.IsNullOrWhiteSpace(config[ConfigKey]) && Cutoff(config) is not null:
+                return;
+            case "Oidc" when IsClaimValue(config[Prefix + "Scope"], 128) &&
+                             IsClaimValue(config[Prefix + "RoleClaim"], 128) &&
+                             config[Prefix + "RoleClaim"] is not ("sub" or "iss" or "scope" or "scp"):
+                return;
+            default:
+                throw new InvalidOperationException("Invalid administrative authentication configuration.");
+        }
     }
+
+    internal static async Task<AdminActor?> ResolveAsync(HttpContext http, IConfiguration config,
+        AdminCapability capability, bool oidcMutationAudited = false)
+    {
+        var mode = config[Prefix + "Mode"];
+        if (mode == "Legacy")
+        {
+            var expected = config[ConfigKey];
+            return Cutoff(config) > DateTimeOffset.UtcNow &&
+                   !http.Request.Headers.ContainsKey("Authorization") &&
+                   !string.IsNullOrWhiteSpace(expected) &&
+                   http.Request.Headers.TryGetValue(HeaderName, out var provided) &&
+                   provided.Count == 1 && HeartbeatAuth.Matches(provided[0], expected)
+                ? new AdminActor("legacy", "lab-admin", "legacy") : null;
+        }
+        if (mode != "Oidc" || !SessionIdentity.Enabled(config) ||
+            (capability != AdminCapability.Read && !oidcMutationAudited))
+        {
+            return null;
+        }
+
+        var authentication = await http.AuthenticateAsync(SessionIdentity.Scheme);
+        if (!authentication.Succeeded || authentication.Principal is not { } principal ||
+            authentication.Properties?.ExpiresUtc is not { } expires || expires <= DateTimeOffset.UtcNow)
+        {
+            return null;
+        }
+
+        var subject = SingleString(principal.FindAll("sub"), 256);
+        var issuer = SingleString(principal.FindAll("iss"), 512);
+        var scopes = SingleString(principal.Claims.Where(claim => claim.Type is "scope" or "scp"), 1024,
+            allowSpaces: true);
+        var role = capability switch
+        {
+            AdminCapability.Read => "vpn-operations-reader",
+            AdminCapability.Revoke => "vpn-session-operator",
+            AdminCapability.ApproveSnapshot => "vpn-snapshot-approver",
+            _ => throw new ArgumentOutOfRangeException(nameof(capability))
+        };
+        var roleClaim = config[Prefix + "RoleClaim"]!;
+        var roles = principal.FindAll(roleClaim).ToArray();
+        return subject is not null && issuer is not null &&
+               scopes?.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                   .Contains(config[Prefix + "Scope"], StringComparer.Ordinal) == true &&
+               roles.All(claim => claim.ValueType == ClaimValueTypes.String && IsClaimValue(claim.Value, 128)) &&
+               roles.Any(claim => string.Equals(claim.Value, role, StringComparison.Ordinal))
+            ? new AdminActor(issuer, subject, role) : null;
+    }
+
+    private static DateTimeOffset? Cutoff(IConfiguration config) =>
+        DateTimeOffset.TryParseExact(config[Prefix + "LegacyUntilUtc"], "yyyy-MM-ddTHH:mm:ss'Z'",
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var cutoff) ? cutoff : null;
+
+    private static string? SingleString(IEnumerable<Claim> claims, int maxLength, bool allowSpaces = false) =>
+        claims.Take(2).ToArray() is [{ ValueType: ClaimValueTypes.String, Value: var value }] &&
+        IsClaimValue(value, maxLength, allowSpaces) ? value : null;
+
+    private static bool IsClaimValue(string? value, int maxLength, bool allowSpaces = false) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= maxLength &&
+        !value.Any(ch => char.IsWhiteSpace(ch) && !(allowSpaces && ch == ' ') || char.IsControl(ch));
 }

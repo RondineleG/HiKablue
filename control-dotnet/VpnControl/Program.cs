@@ -66,6 +66,7 @@ builder.Services.AddDbContext<ControlDbContext>((provider, options) =>
 
 var app = builder.Build();
 SessionIdentity.Validate(app.Configuration);
+AdminAuth.Validate(app.Configuration);
 _ = NodeAddressPools.Read(app.Configuration);
 _ = SessionService.ReadSessionQuota(app.Configuration);
 
