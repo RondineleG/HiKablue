@@ -636,3 +636,6 @@ disabled heartbeat HTTP contract test and compare the 404 from the
 old route with the 200 from liveness. HTTP 404 means the resource is absent.
 mTLS is mutual Transport Layer Security. NodeChannel is the authenticated
 gRPC stream, and `app.Configuration` holds the deployment settings.
+
+The systemd drop-in resets its encrypted credential list. Preserve the
+source and name of every unrelated credential before restarting the unit.

@@ -32,8 +32,17 @@ with the existing source and root arguments. Install the
 [example service drop-in](../deploy/debian/systemd/examples/disable-legacy-heartbeat.conf)
 under the unit's drop-in directory before restarting a service that uses
 this new credential version. Reload systemd and verify readiness plus
-the authenticated node stream. Reconcile any existing locally managed
-credential directives with the example.
+the authenticated node stream.
+
+Before applying the example, record every effective credential name and
+source from the deployed unit and its drop-ins. The empty
+`LoadCredentialEncrypted=` assignment resets the accumulated list. Review the
+effective drop-in order and carry forward each existing encrypted credential
+except `heartbeat-token` in or after the reset. In particular, retain any
+deployment-specific monitoring or issuer credential. Compare the effective
+credential list before and after the change and stop before restarting if
+any unrelated credential is missing. Keep the original drop-ins available
+for rollback.
 
 Use an approved monitoring window and confirm zero legacy callers using
 the management-side logs. Treat attempted requests after disablement as

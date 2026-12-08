@@ -649,3 +649,7 @@ o teste de contrato HTTP e compare o 404 da rota antiga com o 200 do
 ponto de verificação de vida. HTTP 404 indica recurso inexistente. mTLS é
 segurança mútua de transporte, NodeChannel é o fluxo gRPC autenticado e
 `app.Configuration` contém a configuração.
+
+A configuração complementar do systemd redefine a lista de credenciais
+criptografadas. Preserve a origem e o nome das demais credenciais antes de
+reiniciar a unidade.
