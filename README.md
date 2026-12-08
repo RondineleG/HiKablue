@@ -81,17 +81,14 @@ They can also run inside a dedicated test container with isolated network
 namespaces and synthetic traffic. The Debian release installs native
 systemd services.
 
-Run the gate on a `fix/<slug>` or `feat/<slug>` branch. On `main`, the
-branch validator deliberately fails; it does not indicate a compilation or
-test failure. Do not override `BRANCH_NAME` to bypass this guard. The
-`Quality gate` GitHub Actions workflow is configured for PRs targeting
-`main`: it checks Go formatting and vet, builds .NET, and runs tests with
-coverage ≥90% per component (Rust, Go, and .NET with PostgreSQL via
-Testcontainers/Docker). Existing workflows handle Rust fmt/clippy/tests/build,
-shell lint, ebook parity, commit validation, and diff safety separately.
-For [PR #15](https://github.com/RondineleG/HiKablue/pull/15), GitHub Actions
-jobs did not start due to a billing lock; verification was local. The
-workflow does not validate privileged forwarding or application connectivity.
+Run the local gate on a `fix/<slug>` or `feat/<slug>` branch. GitHub runs the
+quality, safety, shell lint, Rust, and ebook jobs for PRs targeting `main`
+and pushes to `main`. Commit validation applies to the PR source branch.
+The path-filtered TUN/UDP job checks bidirectional ping. Use the dedicated
+lab for the full forwarding and application scenarios.
+
+See the [CI runbook](docs/ci-runbook.md) for GitHub billing evidence, job
+names for branch protection, and verification commands.
 
 ## The Journey of my VPN
 

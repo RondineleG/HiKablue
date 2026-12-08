@@ -16,6 +16,7 @@ on:
       - 'engine-rust/**'
       - 'rust-toolchain.toml'
       - 'tests/lab/**'
+      - '.github/workflows/netns-ping.yml'
 
 permissions:
   contents: read
@@ -23,9 +24,11 @@ permissions:
 jobs:
   netns-ping:
     name: ping between virtual IPs (both directions)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Rust toolchain (pinned by rust-toolchain.toml)
         run: |
@@ -39,9 +42,9 @@ jobs:
 
       - name: Build vpn-engine (release)
         working-directory: engine-rust
-        run: cargo build --release
+        run: cargo build --locked --release
 
       # GitHub-hosted runners have /dev/net/tun and passwordless sudo, so the
-      # real two-namespace ping runs unprivileged-as-root here, no Docker.
+      # test runs with sudo inside two namespaces on the dedicated runner.
       - name: Run tests/lab/netns-ping.sh
         run: sudo tests/lab/netns-ping.sh engine-rust/target/release/vpn-engine

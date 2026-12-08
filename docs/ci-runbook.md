@@ -1,0 +1,81 @@
+# CI runbook
+
+## GitHub Actions incident
+
+On 2026-12-07 the GitHub API showed that the latest PR quality job and the
+latest Rust job on `main` both failed before receiving a runner. Their check
+annotations recorded an account lock due to billing. Both job responses
+had an empty runner name and no steps. [PR quality run](https://github.com/RondineleG/HiKablue/actions/runs/47478055404/job/145542127502)
+· [main Rust run](https://github.com/RondineleG/HiKablue/actions/runs/47478144972/job/145542398328)
+· [issue #33 and billing deferral](https://github.com/RondineleG/HiKablue/issues/33#issuecomment-7493068297)
+
+GitHub allocated runners to [PR #43](https://github.com/RondineleG/HiKablue/pull/43)
+on 2026-12-07. The first Rust suite reached unit tests and failed because
+the runner's effective UID matched a UID the test assumed was unrelated.
+The fixture now chooses agent and unrelated UIDs distinct from the
+process owner. [Rust failure](https://github.com/RondineleG/HiKablue/actions/runs/47916554790/job/146967921559)
+
+Read the job and its annotations to distinguish setup failures from
+commands that actually ran. These requests are read-only.
+
+```bash
+gh run view 47478055404 --repo RondineleG/HiKablue --json jobs,url
+gh api repos/RondineleG/HiKablue/check-runs/145542127502/annotations --jq '.[].message'
+gh run view 47478144972 --repo RondineleG/HiKablue --json jobs,url
+gh api repos/RondineleG/HiKablue/check-runs/145542398328/annotations --jq '.[].message'
+```
+
+## Validate a change locally
+
+Use Linux, Bash, Git history with `origin/main`, Python 3, ShellCheck, and
+Docker for PostgreSQL Testcontainers. Go comes from `agent-go/.go-version`,
+Rust and its LLVM coverage tools come from `rust-toolchain.toml`, and
+`global.json` selects the compatible .NET 10 SDK. Start on a compliant
+`fix/<slug>` or `feat/<slug>` branch, then run from the repository root.
+
+```bash
+bash tests/checks.sh
+bash tests/validate-commits.sh
+bash tests/lab/check-diff-safety.test.sh
+bash tests/coverage.test.sh
+bash tests/check-shell.sh
+bash tests/book/check-parity.sh
+```
+
+The focused fixtures exercise invalid branch names and commit subjects,
+unreadable diff references, forbidden changes, and below-threshold or
+missing coverage. The full gate measures Rust lines, Go statements, and
+C# lines separately with a minimum of 90% each. A partial pass indicates
+the privileged stages were skipped. In an approved isolated Linux lab with
+synthetic traffic and the documented tools, run `bash tests/checks.sh --lab`.
+Record builds, bidirectional ping, application connectivity, and cleanup
+from the respective steps. [Lab prerequisites](../tests/lab/session-e2e.md#prerequisites)
+
+## Require hosted checks on main
+
+After billing is restored, publish the scoped PR for review and confirm the
+GitHub Actions jobs on the proposed merge commit. The source branch name
+and commit subjects are checked against the PR event. The safety scanner
+uses the PR's merge base or the previous commit of the push. Require a PR
+and the following GitHub Actions job names in the `main` ruleset or branch
+protection, with the branch up to date and without bypasses where supported.
+
+| Required job name | Workflow and evidence |
+| --- | --- |
+| `Validate commits` | [validate-commits.yml](../.github/workflows/validate-commits.yml) · PR source-branch and commit-subject fixtures and validation |
+| `no forbidden network/secret changes outside lab-owned files` | [lab-safety.yml](../.github/workflows/lab-safety.yml) · diff tripwire and negative fixtures |
+| `sh -n + shellcheck` | [shell-lint.yml](../.github/workflows/shell-lint.yml) · shared [script](../tests/check-shell.sh) for syntax and lint |
+| `fmt, clippy, test, release build` | [rust-ci.yml](../.github/workflows/rust-ci.yml) · locked Rust checks |
+| `Go, .NET and coverage gate` | [quality.yml](../.github/workflows/quality.yml) · Go formatting and vet, .NET build, and [coverage](../tests/coverage.sh) with [fixtures](../tests/coverage.test.sh) |
+| `en / es / pt-BR editions in sync` | [book-parity.yml](../.github/workflows/book-parity.yml) · parity of [English](../book/en/ch03-control-plane.md), [Spanish](../book/es/ch03-control-plane.md), and [Brazilian Portuguese](../book/pt-BR/ch03-control-plane.md) editions |
+
+These workflows run on every PR targeting `main`. GitHub can leave a
+path-filtered required check pending indefinitely. The separate
+[TUN/UDP ping workflow](../.github/workflows/netns-ping.yml) runs when
+its inputs change. Keep it outside the unconditional required set.
+[GitHub required status checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
+
+Confirm that a failing required PR check blocks merging. Once the approved
+PR is merged, record the successful PR and `main` run links and SHAs.
+Commit validation applies only to the PR. Local validation and historical
+runs cannot supply hosted evidence for a new SHA.

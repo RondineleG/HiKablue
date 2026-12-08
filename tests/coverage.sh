@@ -76,7 +76,7 @@ if [ ! -x "$LLVM_PROFDATA" ] || [ ! -x "$LLVM_COV" ]; then
   fail=1
 elif ! (cd "$RUST_DIR" && RUSTFLAGS="-C instrument-coverage" \
       LLVM_PROFILE_FILE="$PROFRAW_DIR/cov-%p-%m.profraw" \
-      "$CARGO_BIN" test --quiet >/dev/null 2>&1); then
+      "$CARGO_BIN" test --locked --quiet >/dev/null 2>&1); then
   line rust "FAIL: instrumented cargo test failed"
   fail=1
 else

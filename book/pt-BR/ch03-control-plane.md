@@ -486,14 +486,16 @@ na raiz do repositório, execute
 `dotnet test control-dotnet/VpnControl.Tests --filter FullyQualifiedName~NodeStreamRegistryTests`.
 As duas verificações focadas passaram na VM Ubuntu de desenvolvimento.
 Elas demonstram vida do stream/fencing, não encaminhamento de pacotes nem
-conectividade de aplicação. O workflow de PR `Quality gate` está
-configurado para verificar a formatação e executar o vet de Go, compilar
-.NET e rodar `COVERAGE_GATE=1 bash tests/coverage.sh` (testes com cobertura
-≥90% para Rust, Go e .NET, incluindo PostgreSQL em Docker). No PR #15,
-o workflow não iniciou por bloqueio de cobrança do GitHub; a evidência
-acima é local. `bash tests/checks.sh` continua sendo o gate local completo
-sem privilégios. O validador separado ainda exige branches
-`fix/<slug>` ou `feat/<slug>`.
+conectividade de aplicação. O workflow
+[Quality gate](../../.github/workflows/quality.yml) roda em PRs para `main`
+e em pushes na `main`. Ele verifica a formatação e executa o vet de Go,
+compila .NET e roda `COVERAGE_GATE=1 bash tests/coverage.sh` para exigir
+≥90% em cada componente: Rust, Go e .NET (incluindo PostgreSQL em Docker).
+`COVERAGE_GATE=1` seleciona os três componentes e fixa o mínimo em 90%.
+O validador separado exige uma branch de origem `fix/<slug>` ou `feat/<slug>`
+para o PR. Nessa branch, execute `bash tests/checks.sh` para validar
+localmente. O [runbook de CI](../../docs/ci-runbook.md) registra as falhas de
+cobrança observadas e as etapas de verificação no GitHub.
 
 **Exercício:** congele o relógio de teste, conecte um substituto e remova
 o epoch antigo. Dica: use
@@ -626,3 +628,4 @@ a sessão ficou `revoked` e o lease chegou a zero. A não foi reativada.
 - `r7` — recuperação do reset serializada com provisionamento: registro atômico, resets pendentes preservados entre reconexões antes do ACK e nós inelegíveis até o ACK confirmador.
 - `r8` — publicação de stream endurecida: streams substitutos ficam ocultos enquanto o registro não confirma e são publicados somente depois do commit da transação.
 - `r9` — Atualiza o contrato de sockets e o resumo do reinício com a recuperação da mesma sessão.
+- `r10` — A [issue #33](https://github.com/RondineleG/HiKablue/issues/33) estende o gate de qualidade a pushes na `main`.

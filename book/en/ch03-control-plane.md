@@ -458,12 +458,15 @@ from the repository root, run
 `dotnet test control-dotnet/VpnControl.Tests --filter FullyQualifiedName~NodeStreamRegistryTests`.
 Both focused checks passed on the Ubuntu development VM. They prove
 stream lifetime/fencing, not packet forwarding or application connectivity.
-The `Quality gate` PR workflow is configured for Go formatting and vet,
-.NET build, and `COVERAGE_GATE=1 bash tests/coverage.sh` (tests with coverage
-≥90% for Rust, Go and .NET, including PostgreSQL via Docker). The workflow
-did not start on PR #15 due to a GitHub billing lock; the evidence above is
-local. `bash tests/checks.sh` remains the full unprivileged local gate.
-The separate branch validator still requires `fix/<slug>` or `feat/<slug>`.
+The [Quality gate](../../.github/workflows/quality.yml) runs on PRs targeting
+`main` and on pushes to `main`. It checks Go formatting and vet, builds
+.NET, and runs `COVERAGE_GATE=1 bash tests/coverage.sh` to require ≥90% for
+each of Rust, Go and .NET (including PostgreSQL via Docker).
+`COVERAGE_GATE=1` selects all three components and fixes the minimum at 90%.
+The separate PR validator requires a `fix/<slug>` or `feat/<slug>` source
+branch. On that branch, run `bash tests/checks.sh` for local validation.
+The [CI runbook](../../docs/ci-runbook.md) records observed billing failures
+and the steps for hosted verification.
 
 **Exercise:** freeze the test clock, attach a replacement, then detach the
 old epoch. Hint: use `SameMillisecondReconnectGetsANewEpochAndSurvivesOldDetach`;
@@ -612,3 +615,4 @@ become 0. A was not reactivated.
 - `r7` — reset recovery serialized with provisioning: registration writes are atomic, pending resets survive pre-ACK reconnects, and reset-marked nodes are ineligible for new sessions until the confirming ACK.
 - `r8` — stream publication hardened: replacement streams are hidden while registration is uncommitted and published only after the registration transaction commits.
 - `r9` — Align the socket contract and restart summary with current same-session recovery.
+- `r10` — [Issue #33](https://github.com/RondineleG/HiKablue/issues/33) extends the quality gate to pushes on `main`.

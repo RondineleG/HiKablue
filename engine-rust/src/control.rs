@@ -115,9 +115,8 @@ pub fn cleanup(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-/// `SO_PEERCRED` gate: root always passes; otherwise the connecting uid
-/// must equal the configured agent uid. When no agent uid is configured
-/// the socket is root-only even if the file mode were widened later.
+/// `SO_PEERCRED` gate: root, the engine owner, and the configured agent
+/// uid can connect. With no configured agent, only root and the owner pass.
 fn authorize(peer_uid: u32, allowed_uid: Option<u32>) -> bool {
     // The engine's own uid owns the 0600 socket file, so a same-uid peer
     // (e.g. an agent running beside the engine) is always authorized;
@@ -463,13 +462,19 @@ mod tests {
 
     #[test]
     fn authorize_allows_root_owner_and_configured_uid_only() {
-        let euid = unsafe { libc::geteuid() };
+        let engine_uid = unsafe { libc::geteuid() };
+        let (agent_uid, unrelated_uid) = match engine_uid {
+            1000 => (1001, 1002),
+            1001 => (1000, 1002),
+            _ => (1000, 1001),
+        };
+
         assert!(authorize(0, None));
-        assert!(authorize(euid, None));
-        assert!(!authorize(euid + 1, None));
-        assert!(authorize(1000, Some(1000)));
-        assert!(!authorize(1001, Some(1000)));
-        assert!(authorize(0, Some(1000)));
+        assert!(authorize(engine_uid, None));
+        assert!(!authorize(agent_uid, None));
+        assert!(authorize(agent_uid, Some(agent_uid)));
+        assert!(!authorize(unrelated_uid, Some(agent_uid)));
+        assert!(authorize(0, Some(agent_uid)));
     }
 
     #[tokio::test]
