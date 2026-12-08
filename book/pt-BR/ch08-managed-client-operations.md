@@ -117,15 +117,15 @@ nas atualizações de main e semanalmente.
 Leia [a política](../../tests/security/policy.py) nesta ordem.
 
 ```python
-        if result.get("Packages"):
-            inventories.add(target)
+        inventories.add(target)
 ```
 
-A primeira linha verifica se a lista de pacotes contém itens. A segunda
-registra o manifesto analisado. Um inventário ausente bloqueia a verificação,
-mesmo em um relatório válido. Avisos de gravidade alta, crítica e
-desconhecida bloqueiam o fluxo salvo exceção exata, temporária e aprovada
-por um responsável. Ocorrências de segredos sempre bloqueiam o fluxo.
+Após validar o formato do inventário, os nomes e as versões dos pacotes,
+a linha registra o manifesto analisado. Um inventário ausente bloqueia a
+verificação, mesmo em um relatório válido. Avisos de gravidade alta, crítica
+e desconhecida bloqueiam o fluxo salvo exceção exata, com vencimento e
+vinculada a uma issue. Cada renovação exige nova revisão do mantenedor.
+Ocorrências de segredos sempre bloqueiam o fluxo.
 
 No Linux x86-64, siga o [manual](../../docs/ci-runbook.md#dependency-and-secret-scanning)
 para instalar e executar o verificador. Teste a política com o comando
