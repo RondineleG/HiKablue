@@ -118,15 +118,15 @@ cambio, cambios en main y semanalmente.
 Lee [la política](../../tests/security/policy.py) en este orden.
 
 ```python
-        if result.get("Packages"):
-            inventories.add(target)
+        inventories.add(target)
 ```
 
-La primera línea comprueba que la lista de paquetes tenga elementos. La
-segunda registra el manifiesto analizado. Un inventario ausente bloquea el
-control, incluso si el informe es válido. Los avisos altos, críticos y sin
-gravedad conocida lo bloquean salvo excepción exacta y de duración limitada
-aprobada por un responsable. Los hallazgos de secretos siempre lo bloquean.
+Tras validar el formato del inventario, los nombres y las versiones de los
+paquetes, la línea registra el manifiesto analizado. Un inventario ausente
+bloquea el control, incluso si el informe es válido. Los avisos altos, críticos
+y sin gravedad conocida lo bloquean salvo excepción exacta, con vencimiento
+y vinculada a una incidencia. Cada renovación exige una nueva revisión del
+mantenedor. Los hallazgos de secretos siempre lo bloquean.
 
 En Linux x86-64, sigue el [manual](../../docs/ci-runbook.md#dependency-and-secret-scanning)
 para instalar y ejecutar el analizador. Prueba la política con este comando

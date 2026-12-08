@@ -85,7 +85,11 @@ runs cannot supply hosted evidence for a new SHA.
 The [security workflow](../.github/workflows/security.yml) scans the checked-out
 commit on pull requests, main pushes, and a weekly schedule. It can also
 be called by a release workflow. Treat the `Dependency and secret scan`
-job as a release gate alongside the quality checks. Advisory database
+job as a required check for `main` and a release gate alongside the quality
+checks. The checked-out workflow and policy are part of the proposed change.
+Review changes to the workflow, scanner scripts, and exception file before
+merging. Require independent maintainer approval for changes to that policy
+and keep this requirement enforced in the applicable branch rules. Advisory database
 download, scanner, or inventory errors block the gate.
 
 On Linux x86-64, from the repository root, install the checksum-verified
@@ -109,10 +113,13 @@ locally and review both lockfile diffs. CI restores in locked mode.
 
 A maintainer may approve a temporary advisory exception after recording its
 impact and remediation plan. Use an exact manifest `target`, advisory `id`,
-`package`, installed `version`, accountable `owner`, `reason` with a tracking
-issue, and UTC `expires` date in `tests/security/exceptions.json`. The policy
-rejects duplicate and expired entries and caps validity at 30 days. Remove
-the entry when the fix lands. Secret findings always fail the gate. Rotate
+`package`, installed `version`, accountable GitHub `owner` (a user or
+team mention), specific `reason`, repository `issue` (for example `#38`),
+and UTC `approved` and `expires` dates in `tests/security/exceptions.json`.
+The policy rejects duplicate and expired entries and caps each reviewed
+period at 30 days from approval. Renewal requires a new independent
+maintainer review recorded in the tracking issue before changing either date.
+Remove the entry when the fix lands. Secret findings always fail the gate. Rotate
 any exposed credential, investigate the source privately, and follow the
 repository's incident process. The secret report is temporary and can contain
 credential material, so it is neither printed nor uploaded.

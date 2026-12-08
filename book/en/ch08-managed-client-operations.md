@@ -115,15 +115,15 @@ The workflow runs on pull requests, main pushes, and a weekly schedule.
 Read [the policy](../../tests/security/policy.py) in this order.
 
 ```python
-        if result.get("Packages"):
-            inventories.add(target)
+        inventories.add(target)
 ```
 
-The first line checks for a nonempty package list. The second records that
-the expected manifest was actually analyzed. A missing inventory fails the
+After validating the inventory's format, package names, and version data,
+the line records the analyzed manifest. A missing inventory fails the
 gate, including when an otherwise valid report contains no results.
 High, Critical, and Unknown advisories block it unless a maintainer approves
-an exact, expiring exception. Secret findings block it without exceptions.
+an exact, expiring exception tied to a tracking issue. Every renewal requires
+a new maintainer review. Secret findings block it without exceptions.
 
 On Linux x86-64, use the [runbook](../../docs/ci-runbook.md#dependency-and-secret-scanning)
 to install and run the scanner. Exercise the policy with the following
