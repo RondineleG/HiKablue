@@ -32,3 +32,27 @@ acceso no autorizado.
 
 La validación administrativa también rechaza nombres de campos JWT repetidos
 y roles duplicados. JWT significa JSON Web Token.
+
+## Auditoría transaccional
+
+Las dos mutaciones administrativas ahora se confirman con el registro de
+auditoría. Incluye actor verificado, operación, destino, resultado, hora y
+correlación. La aprobación de instantáneas registra también el motor, la
+revisión y el resumen. El [manual](../../docs/admin-audit.md) explica la
+privacidad y el acceso.
+
+```csharp
+        await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+```
+
+La primera línea envía los cambios de sesión, cola y auditoría a la base.
+La segunda confirma la transacción compartida. Si una falla, la operación
+no comunica éxito. Ejecuta como ejercicio la prueba HTTP de fallo de
+auditoría y comprueba la sesión pendiente y la lista vacía tras rechazarse
+la inserción. EF Core es el mapeador de datos de .NET. `db` es el contexto,
+`tx` la transacción y `cancellationToken` indica cancelación.
+
+La prueba de permisos de PostgreSQL verifica la inserción con el rol de
+ejecución, la lectura con el rol de revisión y el rechazo de actualizaciones,
+eliminaciones y vaciados de la tabla.

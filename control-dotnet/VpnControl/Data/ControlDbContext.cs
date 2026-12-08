@@ -13,9 +13,32 @@ public sealed class ControlDbContext(DbContextOptions<ControlDbContext> options)
     public DbSet<SessionRow> Sessions => Set<SessionRow>();
     public DbSet<IpLeaseRow> IpLeases => Set<IpLeaseRow>();
     public DbSet<OutboxRow> Outbox => Set<OutboxRow>();
+    public DbSet<AdminAuditRow> AdminAudit => Set<AdminAuditRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<AdminAuditRow>(e =>
+        {
+            e.ToTable("admin_audit");
+            e.HasKey(a => a.Id);
+            e.Property(a => a.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(a => a.OccurredAt).HasColumnName("occurred_at");
+            e.Property(a => a.CorrelationId).HasColumnName("correlation_id");
+            e.Property(a => a.Issuer).HasColumnName("actor_issuer").HasMaxLength(512);
+            e.Property(a => a.Subject).HasColumnName("actor_subject").HasMaxLength(256);
+            e.Property(a => a.Role).HasColumnName("actor_role").HasMaxLength(64);
+            e.Property(a => a.Operation).HasColumnName("operation").HasMaxLength(32);
+            e.Property(a => a.TargetId).HasColumnName("target_id");
+            e.Property(a => a.Outcome).HasColumnName("outcome").HasMaxLength(16);
+            e.Property(a => a.Reason).HasColumnName("reason").HasMaxLength(32);
+            e.Property(a => a.NodeId).HasColumnName("node_id");
+            e.Property(a => a.BackendId).HasColumnName("backend_id");
+            e.Property(a => a.SnapshotRevision).HasColumnName("snapshot_revision");
+            e.Property(a => a.SnapshotDigest).HasColumnName("snapshot_digest").HasMaxLength(64);
+            e.HasIndex(a => a.OccurredAt);
+            e.HasIndex(a => a.CorrelationId);
+        });
+
         model.Entity<NodeRow>(e =>
         {
             e.ToTable("nodes");

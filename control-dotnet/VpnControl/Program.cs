@@ -70,7 +70,8 @@ AdminAuth.Validate(app.Configuration);
 _ = NodeAddressPools.Read(app.Configuration);
 _ = SessionService.ReadSessionQuota(app.Configuration);
 
-if (!string.IsNullOrEmpty(app.Configuration["VpnControl:ConnectionString"]))
+if (!string.IsNullOrEmpty(app.Configuration["VpnControl:ConnectionString"]) &&
+    app.Configuration.GetValue("VpnControl:ApplyMigrations", true))
 {
     await using var scope = app.Services.CreateAsyncScope();
     await scope.ServiceProvider.GetRequiredService<ControlDbContext>().Database.MigrateAsync();
