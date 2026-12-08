@@ -94,3 +94,53 @@ Set `CHROMIUM_PATH` if Chromium is installed outside `/usr/bin/chromium`.
 The browser uses test-only routes for the issuer and the API. The .NET
 HTTP tests verify deployment settings, CSP and the bearer capabilities
 endpoint against the application.
+
+## Dependency and secret scanning
+
+The [security workflow](../.github/workflows/security.yml) scans the checked-out
+commit on pull requests, main pushes, and a weekly schedule. It can also
+be called by a release workflow. Treat the `Dependency and secret scan`
+job as a required check for `main` and a release gate alongside the quality
+checks. The checked-out workflow and policy are part of the proposed change.
+Review changes to the workflow, scanner scripts, and exception file before
+merging. Require independent maintainer approval for changes to that policy
+and keep this requirement enforced in the applicable branch rules. Advisory database
+download, scanner, or inventory errors block the gate.
+
+On Linux x86-64, from the repository root, install the checksum-verified
+scanner and run the check against the current commit.
+
+```bash
+scanner_dir=$(mktemp -d)
+bash tests/security/install-trivy.sh "$scanner_dir"
+PATH="$scanner_dir:$PATH" bash tests/security/scan.sh
+python3 -B -m unittest discover -s tests/security -p '*_test.py'
+rm -rf -- "$scanner_dir"
+```
+
+Trivy inventories Cargo.lock, go.mod and go.sum, and both NuGet lockfiles.
+Review each reported advisory by ID, affected version, path, and fix version.
+High, Critical, and Unknown findings block the gate. Low and Medium findings
+are visible for triage. Upgrade the dependency and regenerate its lockfile.
+After an intentional NuGet dependency change, run
+`dotnet restore control-dotnet/VpnControl.Tests/VpnControl.Tests.csproj --force-evaluate`
+locally and review both lockfile diffs. CI restores in locked mode.
+
+A maintainer may approve a temporary advisory exception after recording its
+impact and remediation plan. Use an exact manifest `target`, advisory `id`,
+`package`, installed `version`, accountable GitHub `owner` (a user or
+team mention), specific `reason`, repository `issue` (for example `#38`),
+and UTC `approved` and `expires` dates in `tests/security/exceptions.json`.
+The policy rejects duplicate and expired entries and caps each reviewed
+period at 30 days from approval. Renewal requires a new independent
+maintainer review recorded in the tracking issue before changing either date.
+Remove the entry when the fix lands. Secret findings always fail the gate. Rotate
+any exposed credential, investigate the source privately, and follow the
+repository's incident process. The secret report is temporary and can contain
+credential material, so it is neither printed nor uploaded.
+
+This scan covers the tracked snapshot. It does not inspect deleted commits,
+runtime credentials, host libraries, or whether vulnerable code is reachable.
+A successful run is limited to supported package formats and the downloaded
+advisory database. If the database is unavailable, verify registry access and
+rerun the job. Keep the release gated while the failure is investigated.

@@ -105,3 +105,44 @@ uma linha de teste. Reproduza os dois testes com o
 [procedimento de operação](../../deploy/debian/README.md#reproduce-managed-operations).
 As medições são do laboratório. Defina os requisitos de vazão, recuperação,
 provedor de identidade e CA da rede de destino antes do aceite.
+
+## Verificação de dependências e segredos
+
+Uma dependência pode introduzir uma vulnerabilidade mesmo sem mudanças no
+código da aplicação. O Trivy inventaria as dependências de Cargo, Go e NuGet
+declaradas no estado registrado do repositório. Ele verifica padrões de
+credenciais nesse mesmo estado. O fluxo executa nas solicitações de mudança,
+nas atualizações de main e semanalmente.
+
+Leia [a política](../../tests/security/policy.py) nesta ordem.
+
+```python
+        inventories.add(target)
+```
+
+Após validar o formato do inventário, os nomes e as versões dos pacotes,
+a linha registra o manifesto analisado. Um inventário ausente bloqueia a
+verificação, mesmo em um relatório válido. Avisos de gravidade alta, crítica
+e desconhecida bloqueiam o fluxo salvo exceção exata, com vencimento e
+vinculada a uma issue. Cada renovação exige nova revisão do mantenedor.
+Ocorrências de segredos sempre bloqueiam o fluxo.
+
+No Linux x86-64, siga o [manual](../../docs/ci-runbook.md#dependency-and-secret-scanning)
+para instalar e executar o verificador. Teste a política com o comando
+abaixo e leia a prova que muda a data da exceção. Preveja o resultado se
+ela vencer hoje. O teste verifica que o fluxo falha.
+
+```bash
+python3 -B -m unittest discover -s tests/security -p '*_test.py'
+```
+
+Em caso de falha, verifique o acesso à base de avisos. Um resultado aprovado
+cobre o estado registrado e as vulnerabilidades conhecidas.
+
+**Glossário.** Trivy é o verificador. Um aviso descreve uma vulnerabilidade
+conhecida. Cargo, os módulos Go e NuGet gerenciam dependências de Rust,
+Go e .NET. Um arquivo de bloqueio registra as versões resolvidas.
+`result` descreve o alvo, `Packages` lista suas dependências e
+`inventories` registra os alvos analisados. `python3` inicia Python,
+`-B` evita arquivos de bytecode, `-m unittest` executa os testes e
+`discover -s -p` escolhe o diretório inicial e o padrão de nomes.

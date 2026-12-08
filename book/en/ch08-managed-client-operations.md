@@ -104,3 +104,43 @@ test row. Reproduce both checks using the
 [managed operations procedure](../../deploy/debian/README.md#reproduce-managed-operations).
 The network timings are laboratory measurements. Set the intended network's
 throughput, recovery, identity provider, and CA requirements before acceptance.
+
+## Dependency and Secret Scanning
+
+A dependency can introduce a vulnerability even when the application code is
+unchanged. Trivy inventories the Cargo, Go, and NuGet dependencies declared by
+the committed source. It checks the same snapshot for credential patterns.
+The workflow runs on pull requests, main pushes, and a weekly schedule.
+
+Read [the policy](../../tests/security/policy.py) in this order.
+
+```python
+        inventories.add(target)
+```
+
+After validating the inventory's format, package names, and version data,
+the line records the analyzed manifest. A missing inventory fails the
+gate, including when an otherwise valid report contains no results.
+High, Critical, and Unknown advisories block it unless a maintainer approves
+an exact, expiring exception tied to a tracking issue. Every renewal requires
+a new maintainer review. Secret findings block it without exceptions.
+
+On Linux x86-64, use the [runbook](../../docs/ci-runbook.md#dependency-and-secret-scanning)
+to install and run the scanner. Exercise the policy with the following
+command, then inspect the fixture that changes the exception date. Predict
+what happens when the expiry is today. The fixture checks that the gate fails.
+
+```bash
+python3 -B -m unittest discover -s tests/security -p '*_test.py'
+```
+
+If the scan is unavailable, check access to the advisory database. Treat a
+green scan as coverage of the committed snapshot and known advisories.
+
+**Glossary.** Trivy is the scanner. An advisory is a notice of a known
+vulnerability. Cargo, Go modules, and NuGet manage Rust, Go, and .NET
+dependencies. A lockfile records resolved versions. In the excerpt,
+`result` describes one scan target, `Packages` lists its dependencies, and
+`inventories` tracks analyzed targets. `python3` opens Python, `-B` skips
+bytecode files, `-m unittest` runs the test runner, and `discover -s -p`
+selects a starting directory and filename pattern.
