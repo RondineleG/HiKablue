@@ -518,6 +518,20 @@ func TestExpiryStateRenameFailureIsReported(t *testing.T) {
 	}
 }
 
+func TestEngineHeartbeatSampleUsesSocketCounters(t *testing.T) {
+	path, stop, _ := fakeEngine(t, false)
+	defer stop()
+	handler := NewEngineHandler("unused-control.sock", path)
+	healthy, metrics := handler.HeartbeatSample(context.Background())
+	if !healthy || metrics["rx_bytes"] != 5 || metrics["peers"] != 1 {
+		t.Fatalf("unexpected heartbeat: healthy=%v, metrics=%v", healthy, metrics)
+	}
+	handler.MetricsSock = filepath.Join(t.TempDir(), "missing.sock")
+	if healthy, metrics := handler.HeartbeatSample(context.Background()); healthy || metrics != nil {
+		t.Fatalf("missing engine reported a sample: healthy=%v, metrics=%v", healthy, metrics)
+	}
+}
+
 func TestEngineHealthyAndExpiryLoop(t *testing.T) {
 	h := NewEngineHandler("missing-control", filepath.Join(t.TempDir(), "missing-metrics"))
 	if h.EngineHealthy() {

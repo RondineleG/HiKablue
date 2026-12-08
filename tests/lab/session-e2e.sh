@@ -416,7 +416,9 @@ if [ "$MODE" = telemetry ]; then
     wait_for 15 node_matches five || fail "gRPC telemetry did not report five incoming bytes"
     stop_exit_engine
     wait_for 15 node_matches unhealthy || fail "gRPC telemetry did not report the engine outage"
+    stop_agent
     start_exit_engine "$RUN_DIR/server-recovery.log"
+    start_agent "$TARGET_PORT" "$RUN_DIR/agent-engine-recovery.log"
     wait_for 15 node_matches reset || fail "gRPC telemetry did not recover after the engine restart"
     stop_agent
     start_agent "$TARGET_PORT" "$RUN_DIR/agent-reconnect.log"

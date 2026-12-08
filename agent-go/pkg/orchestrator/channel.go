@@ -30,6 +30,10 @@ type Handler interface {
 	EngineHealthy() bool
 }
 
+type heartbeatSample interface {
+	HeartbeatSample(context.Context) (healthy bool, metrics map[string]int64)
+}
+
 type heartbeatMetrics interface {
 	HeartbeatMetrics(context.Context) map[string]int64
 }
@@ -285,15 +289,21 @@ func (c *Channel) heartbeatLoop(ctx context.Context, cancel context.CancelFunc,
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			var healthy bool
 			var metrics map[string]int64
-			if collector, ok := c.handler.(heartbeatMetrics); ok {
-				metrics = collector.HeartbeatMetrics(ctx)
+			if sampler, ok := c.handler.(heartbeatSample); ok {
+				healthy, metrics = sampler.HeartbeatSample(ctx)
+			} else {
+				if collector, ok := c.handler.(heartbeatMetrics); ok {
+					metrics = collector.HeartbeatMetrics(ctx)
+				}
+				healthy = c.handler.EngineHealthy()
 			}
 			msg := &edgev1.AgentMessage{Payload: &edgev1.AgentMessage_Heartbeat{
 				Heartbeat: &edgev1.NodeHeartbeat{
 					BackendInstanceId: c.cfg.BackendInstanceId,
 					AppliedRevision:   atomic.LoadUint64(&c.replay.appliedRevision),
-					EngineHealthy:     c.handler.EngineHealthy(),
+					EngineHealthy:     healthy,
 					Metrics:           metrics,
 				},
 			}}
