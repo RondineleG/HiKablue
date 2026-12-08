@@ -75,3 +75,6 @@ luego demuestra que tiene el verificador. Ejecuta la prueba de estado
 incorrecto. Debe haber cero canjes. PKCE es Proof Key for Code Exchange,
 S256 es el método de desafío SHA-256 y `base64Url` codifica bytes para
 una URL. El token se borra al cerrar la sesión o al vencer.
+
+La prueba de callback de un solo uso confirma que volver a abrir la misma
+URL mantiene el contador de intercambios en uno.

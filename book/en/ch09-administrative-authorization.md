@@ -76,3 +76,6 @@ it has the verifier. Try the mismatching-state case in the browser fixture.
 The token exchange count must stay at zero. PKCE means Proof Key for Code
 Exchange, S256 is the SHA-256 challenge method, and `base64Url` encodes
 bytes for a URL. Access tokens disappear on sign-out or expiry.
+
+The one-time callback exercise confirms that reopening the same callback
+URL leaves the exchange count at one.
