@@ -126,3 +126,6 @@ envia uma instrução SQL e o teste Bash espera falso após a promoção.
 Como exercício, encontre a mesma função no membro reconstruído. Seu
 resultado deve ser verdadeiro porque esse membro agora é uma réplica
 somente leitura. O manual inclui a verificação independente na aplicação.
+
+O laboratório de failover verifica que o banco promovido rejeita o mesmo
+endereço quando solicitado para uma sessão diferente.

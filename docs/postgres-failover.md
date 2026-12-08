@@ -50,7 +50,8 @@ The replica lab runs TLS hostname rejection, disconnects the standby, commits
 one synthetic session/lease/outbox transaction on the primary, stops and fences
 the primary, and promotes the lagged standby. It measures the time to the first
 committed SQL write and confirms that the missing transaction is absent in
-all three tables. It then checks duplicate-address rejection, restores a
+all three tables. It verifies that the address constraint rejects a lease for
+a different session using the same address, restores a
 logical dump into a fresh database, and rebuilds the old endpoint as a standby.
 
 The fixture uses synthetic database tables and checks database recovery.

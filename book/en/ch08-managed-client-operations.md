@@ -124,3 +124,6 @@ The `standby` helper runs the client against the second endpoint. The
 promotion. For an exercise, find the same function invoked on the rebuilt
 member. Its result must be true because that member is now a read-only standby.
 Read the runbook for independent application-level verification.
+
+The failover lab checks that the promoted database rejects the same address
+when requested for a different session.

@@ -142,10 +142,24 @@ done
 # A committed write confirms the promoted endpoint is writable.
 standby -c "INSERT INTO replicated VALUES (3)" >/dev/null
 recovered_at=$(uptime_centiseconds)
-if standby -c "INSERT INTO ip_leases VALUES ('192.0.2.20', 1)" >/dev/null 2>&1; then
-    echo 'FAIL: promoted database accepted a duplicate lease' >&2
-    exit 1
-fi
+standby >/dev/null <<'SQL'
+BEGIN;
+INSERT INTO sessions VALUES (3, 'active');
+DO $$
+DECLARE
+    rejected_constraint text;
+BEGIN
+    INSERT INTO ip_leases VALUES ('192.0.2.20', 3);
+    RAISE EXCEPTION 'promoted database accepted a duplicate address';
+EXCEPTION WHEN unique_violation THEN
+    GET STACKED DIAGNOSTICS rejected_constraint = CONSTRAINT_NAME;
+    IF rejected_constraint <> 'ip_leases_pkey' THEN
+        RAISE;
+    END IF;
+END;
+$$;
+ROLLBACK;
+SQL
 printf 'FAILOVER LAB: database RTO=%s ms, RPO=1 synthetic commit (%s bytes behind before failure)\n' \
     "$(((recovered_at - failed_at) * 10))" "$lag_bytes"
 
