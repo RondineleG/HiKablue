@@ -62,6 +62,10 @@ recovery time in the evidence record.
 The three baseline entry points returned the wireguard-tools prerequisite
 error on the Codex Debian 13 executor. An interface creation probe in a fresh
 unshared network namespace also returned `Unknown device type` for WireGuard.
-Forwarding, DNS behavior, and application connectivity were therefore
-unverified in this run. Target approval, host details and thresholds are
-pending. The target-network test and soak remain open.
+The subsequent [hosted Ubuntu 24.04 namespace matrix](https://github.com/RondineleG/HiKablue/actions/runs/48062624302)
+passed split, full, and OIDC renewal for synthetic traffic. The full
+mode observed routing exceptions, scoped NAT, tunnel DNS, IPv6 blocking,
+peer isolation, MTU/MSS behavior, revocation, and cleanup. It measured
+37 ms to restore HTTP after roaming and TCP receiver rates of 33.5 Mbit/s
+in each direction. The figures are lab measurements. Target host details,
+network scope, thresholds and soak remain pending.
