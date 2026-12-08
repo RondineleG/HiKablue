@@ -1,0 +1,95 @@
+name: Debian release candidate
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version of the build candidate, for example 1.0.0-rc.1
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_VERSION: ${{ inputs.version || '0.0.0-ci' }}
+
+jobs:
+  quality:
+    uses: ./.github/workflows/quality.yml
+  security:
+    uses: ./.github/workflows/security.yml
+  package:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    needs: [quality, security]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: agent-go/.go-version
+          cache-dependency-path: agent-go/go.sum
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          global-json-file: global.json
+      - run: rustup show
+      - name: Verify fixture and build candidate
+        run: |
+          bash tests/release-security/verify-release.test.sh
+          bash tests/security/install-trivy.sh "$RUNNER_TEMP/trivy"
+          PATH="$RUNNER_TEMP/trivy:$PATH" bash deploy/debian/package-release.sh "$RELEASE_VERSION" "$RUNNER_TEMP/candidate"
+          bash tests/release-security/install-candidate.sh "$RUNNER_TEMP/candidate" "$RELEASE_VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: unsigned-release-inputs
+          path: ${{ runner.temp }}/candidate
+          if-no-files-found: error
+          retention-days: 1
+  sign:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: unsigned-release-inputs
+          path: candidate
+      - uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
+        id: provenance
+        with:
+          subject-path: |
+            candidate/*.tar.gz
+            candidate/*.cdx.json
+            candidate/SHA256SUMS
+      - uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
+        id: sbom
+        with:
+          subject-path: candidate/hikablue-${{ env.RELEASE_VERSION }}-linux-amd64.tar.gz
+          sbom-path: candidate/hikablue-${{ env.RELEASE_VERSION }}-linux-amd64.cdx.json
+      - name: Verify signed release inputs
+        env:
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM_BUNDLE: ${{ steps.sbom.outputs.bundle-path }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp -- "$PROVENANCE_BUNDLE" candidate/provenance.jsonl
+          cp -- "$SBOM_BUNDLE" candidate/sbom-attestation.jsonl
+          bash deploy/debian/verify-release.sh candidate "$RELEASE_VERSION" "$GITHUB_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hikablue-${{ env.RELEASE_VERSION }}-verified
+          path: candidate
+          if-no-files-found: error

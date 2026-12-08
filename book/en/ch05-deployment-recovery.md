@@ -701,3 +701,27 @@ repository.
 - `r8` — Session status couples the epoch to an authenticated backend. The database-restore lab exercises recovery at a lower epoch with the client still running.
 - `r9` — The offline rollback test compares the installed units with the selected release. The session lab checks HTTP readiness before forwarding validation.
 - `r10` — Explain the agent's synchronized restart logging and document the outstanding systemd upgrade and rollback exercise.
+
+## Signed release evidence
+
+The release workflow produces an archive, a dependency inventory, checksums,
+and two signed attestations. The [release runbook](../../docs/release-security.md)
+explains the expected source SHA, the reviewed workflow identity, and trust
+withdrawal. Verify the candidate before extracting and installing it.
+
+```bash
+for artifact in "$archive" "$sbom" SHA256SUMS; do
+    gh attestation verify "$artifact" --bundle provenance.jsonl "${trust[@]}"
+done
+```
+
+The loop names each delivered file, and GitHub CLI checks whether its
+digest is bound to the trusted source by signed provenance. As an
+exercise, run the verifier fixture and inspect the tampered archive
+case. It must reject the edited bytes. SHA is a Secure Hash Algorithm,
+SBOM is a Software Bill of Materials, CycloneDX is its format, and an
+attestation is a signed statement. The `--bundle` flag points to the
+stored proof. `trust` carries the expected repository, workflow and revision.
+
+The package gate checks that CycloneDX contains every locked dependency name
+and version from Cargo, Go, both NuGet projects and the dashboard test fixture.
