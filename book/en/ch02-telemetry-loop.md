@@ -294,3 +294,23 @@ pub(crate) async fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
   recovery observed; 32 Rust tests, 3 Go tests, 3 C# tests. The HTTP
   heartbeat and in-memory registry are deliberately temporary — they are
   replaced by gRPC and PostgreSQL in the control-plane milestone.
+
+## Prometheus and Grafana
+
+The control plane exposes bounded aggregates to an authenticated scraper.
+A recent but unhealthy node, a stale node, a missing scrape and a healthy
+zero value have different meanings. The [monitoring runbook](../../deploy/monitoring/README.md)
+describes how to reproduce the dashboard and alerts.
+
+```csharp
+        var recent = known.Where(node => node.LastSeen >= cutoff).ToArray();
+        var healthy = recent.Where(node => node.EngineHealthy).ToArray();
+```
+
+The first line keeps nodes with a heartbeat in the freshness window.
+The second keeps recent nodes whose last heartbeat reported engine health.
+Run the alert exercises with `promtool test rules alerts.test.yml`.
+In the stale-scrape case, check that the scrape alert fires without creating
+an unhealthy-node count. Prometheus collects metrics, Grafana displays
+them, and `promtool` tests rules. A gauge is a snapshot that may increase
+or decrease. `cutoff` is the oldest heartbeat timestamp still considered recent.

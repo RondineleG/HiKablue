@@ -400,6 +400,60 @@ public sealed class SessionHttpTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ScrapeRequiresSeparateCredentialAndDistinguishesMissingTelemetryFromZero()
+    {
+        var monitoringToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        using var factory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["VpnControl:Metrics:Enabled"] = "true",
+                    ["VpnControl:Metrics:Token"] = monitoringToken
+                })));
+        using var client = factory.CreateClient();
+        var nodes = factory.Services.GetRequiredService<NodeRegistry>();
+        nodes.Record(new Heartbeat("private-node", true, new Dictionary<string, long>
+        {
+            ["rx_bytes"] = 0, ["tx_bytes"] = 8, ["credential-looking-label"] = 100
+        }));
+
+        async Task<HttpResponseMessage> Scrape(string token)
+        {
+            using var request = Req(HttpMethod.Get, "/metrics", admin: true);
+            request.Headers.Add("X-Hikablue-Metrics-Token", token);
+            return await client.SendAsync(request);
+        }
+        using var disabled = await _client.GetAsync("/metrics");
+        Assert.Equal(HttpStatusCode.NotFound, disabled.StatusCode);
+        using var denied = await Scrape(AdminToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        using var health = await client.GetAsync("/health/ready");
+        Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+        using var healthy = await Scrape(monitoringToken);
+        Assert.Equal(HttpStatusCode.OK, healthy.StatusCode);
+        Assert.Equal("no-store", healthy.Headers.CacheControl?.ToString());
+        var text = await healthy.Content.ReadAsStringAsync();
+        Assert.Contains("hikablue_database_up 1", text);
+        Assert.Contains("hikablue_tunnel_rx_bytes 0", text);
+        Assert.Contains("hikablue_tunnel_tx_bytes 8", text);
+        Assert.Contains("hikablue_sessions{status=\"pending\"} 0", text);
+        Assert.Contains("hikablue_http_responses_total{class=\"2xx\"} 1", text);
+        Assert.Contains("hikablue_http_request_duration_seconds_count 1", text);
+        Assert.DoesNotContain("private-node", text);
+        Assert.DoesNotContain("credential-looking-label", text);
+        Assert.DoesNotContain("hikablue_tunnel_peers", text);
+
+        nodes.Record(new Heartbeat("private-node", false, null));
+        await _pg.StopAsync();
+        using var unavailable = await Scrape(monitoringToken);
+        var unavailableText = await unavailable.Content.ReadAsStringAsync();
+        Assert.Contains("hikablue_database_up 0", unavailableText);
+        Assert.Contains("hikablue_nodes_healthy 0", unavailableText);
+        Assert.DoesNotContain("hikablue_sessions{", unavailableText);
+        Assert.DoesNotContain("hikablue_tunnel_rx_bytes", unavailableText);
+    }
+
+    [Fact]
     public async Task HealthEndpointsReportLiveAndReady()
     {
         Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync("/health/live")).StatusCode);

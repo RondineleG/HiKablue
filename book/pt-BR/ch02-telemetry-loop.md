@@ -307,3 +307,22 @@ pub(crate) async fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
   queda e recuperação observadas; 32 testes de Rust, 3 de Go, 3 de C#. O
   heartbeat HTTP e o registro em memória são deliberadamente temporários —
   serão substituídos por gRPC e PostgreSQL no marco do plano de controle.
+
+## Prometheus e Grafana
+
+O plano de controle fornece agregados limitados a um coletor autenticado.
+Um nó recente mas degradado, um nó com dado vencido, uma coleta ausente
+e um zero válido têm significados diferentes. O [manual](../../deploy/monitoring/README.md)
+descreve a reprodução do painel e dos alertas.
+
+```csharp
+        var recent = known.Where(node => node.LastSeen >= cutoff).ToArray();
+        var healthy = recent.Where(node => node.EngineHealthy).ToArray();
+```
+
+A primeira linha mantém os nós com heartbeat recente. A segunda seleciona
+aqueles que reportaram um motor saudável. Execute
+`promtool test rules alerts.test.yml`. Verifique se o alerta de coleta
+ausente dispara sem criar uma contagem de nós degradados. Prometheus
+coleta métricas, Grafana as exibe e `promtool` testa regras. Uma medida
+instantânea pode subir ou cair. `cutoff` é o limite de validade do heartbeat.

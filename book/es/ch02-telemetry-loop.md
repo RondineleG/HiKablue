@@ -313,3 +313,23 @@ pub(crate) async fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
   caída y recuperación observadas; 32 tests de Rust, 3 de Go, 3 de C#. El
   heartbeat HTTP y el registro en memoria son deliberadamente temporales —
   serán reemplazados por gRPC y PostgreSQL en el hito del plano de control.
+
+## Prometheus y Grafana
+
+El plano de control presenta agregados acotados a un recolector autenticado.
+Un nodo reciente pero degradado, un nodo inactivo, una recolección ausente
+y un cero válido tienen sentidos distintos. El [manual](../../deploy/monitoring/README.md)
+describe la reproducción del panel y las alertas.
+
+```csharp
+        var recent = known.Where(node => node.LastSeen >= cutoff).ToArray();
+        var healthy = recent.Where(node => node.EngineHealthy).ToArray();
+```
+
+La primera línea conserva los nodos con un latido reciente. La segunda
+selecciona los que informaron un motor sano. Ejecuta
+`promtool test rules alerts.test.yml`. Verifica que la alerta de
+recolección ausente no crea un recuento de nodos degradados. Prometheus
+recolecta métricas, Grafana las muestra y `promtool` comprueba reglas.
+Una medida instantánea puede subir o bajar. `cutoff` delimita la vigencia
+del latido.
