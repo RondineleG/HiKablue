@@ -30,6 +30,9 @@ La audiencia identifica la API. Un rol concede una operación en el ámbito.
 atributos duplicados, incorrectos o demasiado largos. HTTP 401 indica
 acceso no autorizado.
 
+La validación administrativa también rechaza nombres de campos JWT repetidos
+y roles duplicados. JWT significa JSON Web Token.
+
 ## Auditoría transaccional
 
 Las dos mutaciones administrativas ahora se confirman con el registro de
@@ -49,6 +52,10 @@ no comunica éxito. Ejecuta como ejercicio la prueba HTTP de fallo de
 auditoría y comprueba la sesión pendiente y la lista vacía tras rechazarse
 la inserción. EF Core es el mapeador de datos de .NET. `db` es el contexto,
 `tx` la transacción y `cancellationToken` indica cancelación.
+
+La prueba de permisos de PostgreSQL verifica la inserción con el rol de
+ejecución, la lectura con el rol de revisión y el rechazo de actualizaciones,
+eliminaciones y vaciados de la tabla.
 
 ## Inicio de sesión del panel con PKCE
 

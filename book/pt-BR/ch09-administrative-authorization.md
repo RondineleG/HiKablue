@@ -30,6 +30,9 @@ dentro do escopo. `principal` contém os atributos autenticados.
 `SingleString` rejeita atributos duplicados, malformados ou muito longos.
 HTTP 401 indica acesso não autorizado.
 
+A validação administrativa também rejeita nomes de campos JWT repetidos e
+papéis duplicados. JWT significa JSON Web Token.
+
 ## Auditoria transacional
 
 As duas mutações administrativas agora são confirmadas com seu registro de
@@ -49,6 +52,10 @@ não informa sucesso. Execute como exercício o teste HTTP de falha de
 auditoria e confira a sessão pendente e a lista vazia após a inserção
 rejeitada. EF Core é o mapeador de dados do .NET. `db` é o contexto,
 `tx` a transação e `cancellationToken` sinaliza cancelamento.
+
+O teste de permissões do PostgreSQL verifica a inserção com o papel de
+execução, a leitura com o papel de revisão e a rejeição de atualizações,
+exclusões e truncamento da tabela.
 
 ## Entrada no painel com PKCE
 

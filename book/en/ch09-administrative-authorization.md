@@ -33,6 +33,9 @@ operation within that scope. `principal` contains the authenticated
 claims. `SingleString` rejects duplicate, malformed or oversized claims.
 HTTP 401 is an unauthorized response.
 
+Administrative validation also rejects repeated JWT field names and duplicate
+entries in the role claim. JWT stands for JSON Web Token.
+
 ## Transactional audit
 
 Both administrative mutations now commit with their audit record. The record
@@ -51,6 +54,9 @@ the operation does not report success. Run the audit failure HTTP test as
 an exercise and check the pending session and empty audit list after the
 rejected insert. EF Core is the .NET database mapper. `db` is the context,
 `tx` is the transaction, and `cancellationToken` carries request cancellation.
+
+The PostgreSQL permissions test verifies an append using the runtime role,
+a read using the reviewer role, and rejection of updates, deletes and truncation.
 
 ## Dashboard sign-in with PKCE
 
