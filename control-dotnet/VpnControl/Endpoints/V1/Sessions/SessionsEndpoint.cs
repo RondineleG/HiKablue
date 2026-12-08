@@ -5,6 +5,7 @@ using VpnControl.Entities;
 using VpnControl.Interfaces.Configuration;
 using VpnControl.Models;
 using VpnControl.Security;
+using VpnControl.Services;
 using VpnControl.UseCases.Sessions;
 
 namespace VpnControl.Endpoints.V1.Sessions;
@@ -12,7 +13,7 @@ namespace VpnControl.Endpoints.V1.Sessions;
 /// /v1/sessions — create (POST, Idempotency-Key), read (GET/{id}), revoke
 /// (DELETE/{id}). Lab identity: X-Subject names the owner; the one-time
 /// X-Session-Token capability returned by POST authorizes owner access.
-/// X-Admin-Token matches VpnControl:AdminToken for administrative access.
+/// Administrative access is scoped to the requested operation.
 /// Every response carries Cache-Control: no-store (session material).
 public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
 {
@@ -78,7 +79,7 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
     {
         http.Response.Headers.CacheControl = "no-store";
         var sessionToken = http.Request.Headers[SessionTokenHeader].ToString();
-        var admin = AdminAuth.IsAuthorized(http.Request, configuration);
+        var admin = await AdminAuth.ResolveAsync(http, configuration, AdminCapability.Read) is not null;
         var subject = admin ? "" : await SessionIdentity.ResolveAsync(http, configuration);
         if (subject is null || (!admin && string.IsNullOrWhiteSpace(sessionToken)))
         {
@@ -97,17 +98,25 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
     {
         http.Response.Headers.CacheControl = "no-store";
         var sessionToken = http.Request.Headers[SessionTokenHeader].ToString();
-        var admin = AdminAuth.IsAuthorized(http.Request, configuration);
+        var actor = await AdminAuth.ResolveAsync(http, configuration, AdminCapability.Revoke, oidcMutationAudited: true);
+        var admin = actor is not null;
         var subject = admin ? "" : await SessionIdentity.ResolveAsync(http, configuration);
         if (subject is null || (!admin && string.IsNullOrWhiteSpace(sessionToken)))
         {
+            await AdminAudit.DeniedAsync(http, "session_revoke", id, "authorization");
             return Unauthorized();
         }
-        return await HandleUseCaseAsync(useCase, new GetSessionQuery(id, subject, admin, sessionToken),
+        var audit = actor is null ? null : new AdminAuditContext(actor, AdminAudit.CorrelationId());
+        var result = await HandleUseCaseAsync(useCase, new GetSessionQuery(id, subject, admin, sessionToken, audit),
             result => Results.Accepted(uri: result.Data?.StatusUrl,
                 value: CreateApiResponse(result, StatusCodes.Status202Accepted, includeData: true)),
             "Session revocation failed",
             loggerFactory.CreateLogger<SessionsEndpoint>(), http.RequestAborted);
+        if (actor is not null && result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status404NotFound })
+        {
+            await AdminAudit.DeniedAsync(http, "session_revoke", id, "target_not_found", actor);
+        }
+        return result;
     }
 
     private static IResult Unauthorized() => Results.Json(new ApiResponse<object>

@@ -59,7 +59,8 @@ public interface IGetSessionUseCase : IUseCase<GetSessionQuery, SessionView>
 {
 }
 
-public sealed record GetSessionQuery(Guid SessionId, string Subject, bool IsAdmin, string? SessionToken = null);
+public sealed record GetSessionQuery(Guid SessionId, string Subject, bool IsAdmin, string? SessionToken = null,
+    AdminAuditContext? Audit = null);
 
 public sealed class GetSessionUseCase(ISessionService sessions) : IGetSessionUseCase
 {
@@ -73,7 +74,10 @@ public sealed class GetSessionUseCase(ISessionService sessions) : IGetSessionUse
             return RequestResult<SessionView>.WithError(result.ErrorMessage ?? result.Message,
                 result.IsSuccess ? EResultStatus.HasError : result.Status);
         }
-        return RequestResult<SessionView>.Success(result.Data);
+        var view = request.IsAdmin
+            ? result.Data with { EgressKey = null, IngressKey = null, SenderIndex = null, PeerIndex = null }
+            : result.Data;
+        return RequestResult<SessionView>.Success(view);
     }
 }
 
@@ -87,12 +91,15 @@ public sealed class RevokeSessionUseCase(ISessionService sessions) : IRevokeSess
         CancellationToken cancellationToken = default)
     {
         var result = await sessions.RevokeSessionAsync(request.SessionId, request.Subject, request.IsAdmin,
-            request.SessionToken, cancellationToken);
+            request.SessionToken, cancellationToken, request.Audit);
         if (!result.IsSuccess || result.Data is null)
         {
             return RequestResult<SessionView>.WithError(result.ErrorMessage ?? result.Message,
                 result.IsSuccess ? EResultStatus.HasError : result.Status);
         }
-        return RequestResult<SessionView>.Success(result.Data, result.Message);
+        var view = request.IsAdmin
+            ? result.Data with { EgressKey = null, IngressKey = null, SenderIndex = null, PeerIndex = null }
+            : result.Data;
+        return RequestResult<SessionView>.Success(view, result.Message);
     }
 }

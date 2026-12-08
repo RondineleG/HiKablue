@@ -296,6 +296,8 @@ start_control() {
             VpnControl__LabCaPath="$RUN_DIR/pki/ca/ca.crt" \
             VpnControl__ConnectionString="Host=127.0.0.1;Port=$PGPORT;Database=$DB_NAME;Username=$(id -un);Password=$PGPASSWORD" \
             VpnControl__HeartbeatToken="$HB_TOKEN" \
+            VpnControl__AdminAuthentication__Mode=Legacy \
+            VpnControl__AdminAuthentication__LegacyUntilUtc="$(date -u -d '1 hour' +%FT%TZ)" \
             VpnControl__AdminToken="$ADMIN_TOKEN" \
             VpnControl__SessionTokenSecret="$SESSION_TOKEN_SECRET" \
             VpnControl__IpPoolCidr="10.80.1.128/25" \
