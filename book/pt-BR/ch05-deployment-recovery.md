@@ -731,3 +731,7 @@ envia uma instrução SQL e o teste Bash espera falso após a promoção.
 Como exercício, encontre a mesma função no membro reconstruído. Seu
 resultado deve ser verdadeiro porque esse membro agora é uma réplica
 somente leitura. O manual inclui a verificação independente na aplicação.
+
+O exercício de restauração verifica se uma revogação administrativa confirmada
+e sua auditoria sobrevivem ao backup, enquanto duas sessões posteriores ficam
+fora. Ele mede o tempo até recuperar HTTP na mesma sessão.

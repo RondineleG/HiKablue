@@ -57,7 +57,11 @@ logical dump into a fresh database, and rebuilds the old endpoint as a standby.
 The fixture uses synthetic database tables and checks database recovery.
 Use [the application restore lab](../tests/lab/session-e2e.md) with
 `--database-restore` to validate the running client's recovery on a
-capable host. Production promotion and full application failover require
+capable host. The application lab restores a committed administrative
+revocation, its audit identity, acknowledged outbox command, and released lease
+from the application schema. It times the observed HTTP recovery after a
+logical restore and checks that the two intentionally newer sessions are
+absent. Production promotion and full application failover require
 deployment-specific fencing, service handoff, and audit checks.
 
 ## Recorded run

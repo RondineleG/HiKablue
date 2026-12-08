@@ -721,3 +721,7 @@ The `standby` helper runs the client against the second endpoint. The
 promotion. For an exercise, find the same function invoked on the rebuilt
 member. Its result must be true because that member is now a read-only standby.
 Read the runbook for independent application-level verification.
+
+The application restore exercise checks that an acknowledged administrative
+revocation and its audit record survive backup while two later sessions are
+absent. It measures the time to recover HTTP through the same client session.

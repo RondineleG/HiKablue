@@ -55,4 +55,8 @@ jobs:
             sudo apt-get install -y postgresql-16
           fi
       - name: Run restored-database session test in isolated namespaces
-        run: bash tests/lab/session-e2e.sh --database-restore
+        run: |
+          set -o pipefail
+          bash tests/lab/session-e2e.sh --database-restore | tee "$RUNNER_TEMP/postgres-recovery.log"
+          observation=$(grep '^APPLICATION RESTORE LAB:' "$RUNNER_TEMP/postgres-recovery.log")
+          echo "::notice title=Application restore measurement::$observation"

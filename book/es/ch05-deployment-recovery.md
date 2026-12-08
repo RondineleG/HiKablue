@@ -740,3 +740,7 @@ La función `standby` ejecuta el cliente hacia el segundo destino. La opción
 promoción. Como ejercicio, busca la misma función en el miembro reconstruido.
 Debe devolver verdadero porque ahora es una réplica de solo lectura. El
 manual incluye la verificación independiente en la aplicación.
+
+El ejercicio de restauración verifica que una revocación administrativa
+confirmada y su auditoría sobrevivan al respaldo, mientras que dos sesiones
+posteriores queden fuera. Mide el tiempo para recuperar HTTP en la misma sesión.
