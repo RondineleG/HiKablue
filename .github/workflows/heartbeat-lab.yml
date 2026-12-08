@@ -1,0 +1,51 @@
+name: NodeChannel telemetry lab
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/heartbeat-lab.yml'
+      - 'agent-go/**'
+      - 'control-dotnet/**'
+      - 'engine-rust/**'
+      - 'tests/lab/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/heartbeat-lab.yml'
+      - 'agent-go/**'
+      - 'control-dotnet/**'
+      - 'engine-rust/**'
+      - 'tests/lab/**'
+
+permissions:
+  contents: read
+
+jobs:
+  heartbeat:
+    name: mTLS telemetry and engine recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: agent-go/.go-version
+          cache-dependency-path: agent-go/go.sum
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          global-json-file: global.json
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: engine-rust
+      - name: Ensure PostgreSQL 16 lab tools are present
+        run: |
+          if [ ! -x /usr/lib/postgresql/16/bin/initdb ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-16
+          fi
+      - name: Observe telemetry on the isolated NodeChannel
+        run: bash tests/lab/session-e2e.sh --telemetry
