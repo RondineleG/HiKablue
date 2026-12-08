@@ -57,3 +57,25 @@ rejected insert. EF Core is the .NET database mapper. `db` is the context,
 
 The PostgreSQL permissions test verifies an append using the runtime role,
 a read using the reviewer role, and rejection of updates, deletes and truncation.
+
+## Dashboard sign-in with PKCE
+
+The browser saves a short-lived state and verifier across the redirect.
+It consumes them before exchanging the code, then keeps the API token in
+page memory. The [Debian runbook](../../deploy/debian/README.md#operations-dashboard-and-owner-quota)
+lists the exact redirect and allowed issuer endpoints.
+
+```javascript
+    const state = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+```
+
+The first line creates random callback state. The second creates a separate
+random PKCE verifier. The browser sends a SHA-256 challenge and later proves
+it has the verifier. Try the mismatching-state case in the browser fixture.
+The token exchange count must stay at zero. PKCE means Proof Key for Code
+Exchange, S256 is the SHA-256 challenge method, and `base64Url` encodes
+bytes for a URL. Access tokens disappear on sign-out or expiry.
+
+The one-time callback exercise confirms that reopening the same callback
+URL leaves the exchange count at one.

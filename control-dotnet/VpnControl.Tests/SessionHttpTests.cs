@@ -162,7 +162,12 @@ public sealed class SessionHttpTests : IAsyncLifetime
                     ["VpnControl:NodePools:edge-1"] = "10.77.10.0/24",
                     ["VpnControl:AdminAuthentication:Mode"] = "Oidc",
                     ["VpnControl:AdminAuthentication:Scope"] = "vpn.admin",
-                    ["VpnControl:AdminAuthentication:RoleClaim"] = "roles"
+                    ["VpnControl:AdminAuthentication:RoleClaim"] = "roles",
+                    ["VpnControl:OperationsDashboardEnabled"] = "true",
+                    ["VpnControl:DashboardAuthentication:ClientId"] = "test-dashboard",
+                    ["VpnControl:DashboardAuthentication:RedirectUri"] = "https://dashboard.example.test/operations",
+                    ["VpnControl:DashboardAuthentication:AuthorizationEndpoint"] = issuer + "/authorize",
+                    ["VpnControl:DashboardAuthentication:TokenEndpoint"] = issuer + "/token"
                 }));
             builder.ConfigureServices(services => services.Configure<JwtBearerOptions>(
                 "SessionAccessToken", options => options.BackchannelHttpHandler = oidc));
@@ -206,6 +211,29 @@ public sealed class SessionHttpTests : IAsyncLifetime
             using var response = await client.SendAsync(request);
             return response.StatusCode;
         }
+
+        using var dashboard = await client.GetAsync("/operations");
+        Assert.Contains("connect-src 'self' " + issuer, dashboard.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.Equal("no-store", dashboard.Headers.CacheControl?.ToString());
+        using var config = await client.GetFromJsonAsync<JsonDocument>("/operations/config");
+        Assert.Equal("test-dashboard", config!.RootElement.GetProperty("authentication")
+            .GetProperty("clientId").GetString());
+
+        using var capabilityRequest = Req(HttpMethod.Get, "/v1/admin/capabilities");
+        capabilityRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token("vpn-session-operator"));
+        using var capabilityResponse = await client.SendAsync(capabilityRequest);
+        using var capabilities = JsonDocument.Parse(await capabilityResponse.Content.ReadAsStringAsync());
+        Assert.False(capabilities.RootElement.GetProperty("read").GetBoolean());
+        Assert.True(capabilities.RootElement.GetProperty("revoke").GetBoolean());
+        Assert.False(capabilities.RootElement.GetProperty("approveSnapshot").GetBoolean());
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            await Request(HttpMethod.Get, "/v1/admin/capabilities", Token("ordinary-user")));
+        using var invalid = factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration(config =>
+            config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["VpnControl:DashboardAuthentication:TokenEndpoint"] = "https://unrelated.example.test/token"
+            })));
+        Assert.Throws<InvalidOperationException>(() => invalid.CreateClient());
 
         Assert.Equal(HttpStatusCode.OK, await Request(HttpMethod.Get, "/v1/nodes", Token()));
         foreach (var rejected in new[] {

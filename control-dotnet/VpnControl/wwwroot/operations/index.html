@@ -13,18 +13,32 @@
       <span class="brand">HiKablue</span>
       <h1>VPN operations</h1>
     </header>
-    <form id="unlock">
-      <label for="credential">Administrator token</label>
-      <div class="controls">
-        <input id="credential" type="password" autocomplete="off" required>
-        <button>Connect</button>
-      </div>
-    </form>
+    <button id="sign-in" hidden>Sign in</button>
     <div id="toolbar" class="controls" hidden>
       <button id="refresh">Refresh</button>
-      <button id="lock" class="quiet">Disconnect</button>
+      <button id="lock" class="quiet">Sign out</button>
     </div>
     <p id="status" role="status" aria-live="polite"></p>
+    <form id="revoke-session" hidden>
+      <label for="session-id">Session ID</label>
+      <input id="session-id" required maxlength="36">
+      <button>Revoke session</button>
+    </form>
+    <form id="approve-snapshot" hidden>
+      <label for="snapshot-node">Node ID</label>
+      <input id="snapshot-node" required maxlength="256">
+      <label for="snapshot-command">Command ID</label>
+      <input id="snapshot-command" required maxlength="36">
+      <label for="snapshot-backend">Backend instance ID</label>
+      <input id="snapshot-backend" required maxlength="256">
+      <label for="snapshot-revision">Confirmed revision</label>
+      <input id="snapshot-revision" type="number" min="1" required>
+      <label for="snapshot-sha">Confirmed digest</label>
+      <input id="snapshot-sha" pattern="[a-fA-F0-9]{64}" required>
+      <label for="snapshot-reason">Confirmation reason</label>
+      <input id="snapshot-reason" required maxlength="256">
+      <button>Approve snapshot</button>
+    </form>
     <section id="overview" hidden>
       <h2>Nodes</h2>
       <div class="scroll">
