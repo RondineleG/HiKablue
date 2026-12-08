@@ -27,6 +27,7 @@ async function fixture(t, { permissions = { read: true }, expires = 30, invalidS
   t.after(() => context.close());
   const page = await context.newPage();
   let challenge;
+  let callbackUrl;
   let exchangeCount = 0;
   const requestProblems = [];
 
@@ -44,7 +45,8 @@ async function fixture(t, { permissions = { read: true }, expires = 30, invalidS
       response.search = new URLSearchParams({
         code: "fixture-code", state: invalidState ? "wrong" : query.get("state"),
       });
-      return route.fulfill({ status: 302, headers: { Location: response.href } });
+      callbackUrl = response.href;
+      return route.fulfill({ status: 302, headers: { Location: callbackUrl } });
     }
     if (url.origin === issuer && url.pathname === "/token") {
       exchangeCount += 1;
@@ -81,7 +83,7 @@ async function fixture(t, { permissions = { read: true }, expires = 30, invalidS
   });
 
   await page.goto(authentication.redirectUri);
-  return { page, exchangeCount: () => exchangeCount, requestProblems };
+  return { page, callback: () => callbackUrl, exchangeCount: () => exchangeCount, requestProblems };
 }
 
 test("uses S256, strips the callback and renders reader-only controls", async (t) => {
@@ -96,6 +98,18 @@ test("uses S256, strips the callback and renders reader-only controls", async (t
   await page.locator("#lock").click();
   assert.equal(await page.locator("#overview").isVisible(), false);
   assert.match(await page.locator("#status").textContent(), /Signed out/);
+});
+
+test("the callback can only consume one authentication attempt", async (t) => {
+  const { page, callback, exchangeCount } = await fixture(t);
+  await page.locator("#sign-in").click();
+  await page.locator("#overview:visible").waitFor();
+  assert.equal(exchangeCount(), 1);
+  await page.goto(callback());
+  await page.getByText("Sign-in could not be verified.", { exact: false }).waitFor();
+  assert.equal(exchangeCount(), 1);
+  assert.equal(page.url(), authentication.redirectUri);
+  assert.equal(await page.locator("#overview").isVisible(), false);
 });
 
 test("a mismatching state is consumed without exchanging the code", async (t) => {

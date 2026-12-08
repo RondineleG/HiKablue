@@ -176,7 +176,7 @@ public sealed class SessionHttpTests : IAsyncLifetime
 
         string Token(string? role = "vpn-operations-reader", string? scope = "vpn.admin",
             string tokenIssuer = issuer, string tokenAudience = audience, bool expired = false,
-            bool ambiguousSubject = false)
+            bool ambiguousSubject = false, bool duplicateRole = false)
         {
             var claims = new List<Claim> { new("sub", "operator") };
             if (ambiguousSubject)
@@ -186,6 +186,10 @@ public sealed class SessionHttpTests : IAsyncLifetime
             if (role is not null)
             {
                 claims.Add(new Claim("roles", role));
+                if (duplicateRole)
+                {
+                    claims.Add(new Claim("roles", role));
+                }
             }
             if (scope is not null)
             {
@@ -237,7 +241,7 @@ public sealed class SessionHttpTests : IAsyncLifetime
             Token("vpn-session-operator"), Token("vpn-snapshot-approver"),
             Token(scope: null), Token(scope: "vpn.sessions"), Token(ambiguousSubject: true),
             Token(tokenIssuer: "https://other.example.test"), Token(tokenAudience: "other-api"),
-            Token(expired: true)
+            Token(expired: true), Token(duplicateRole: true)
         })
         {
             Assert.Equal(HttpStatusCode.Unauthorized, await Request(HttpMethod.Get, "/v1/nodes", rejected));

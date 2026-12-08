@@ -33,6 +33,9 @@ operation within that scope. `principal` contains the authenticated
 claims. `SingleString` rejects duplicate, malformed or oversized claims.
 HTTP 401 is an unauthorized response.
 
+Administrative validation also rejects repeated JWT field names and duplicate
+entries in the role claim. JWT stands for JSON Web Token.
+
 ## Transactional audit
 
 Both administrative mutations now commit with their audit record. The record
@@ -52,6 +55,9 @@ an exercise and check the pending session and empty audit list after the
 rejected insert. EF Core is the .NET database mapper. `db` is the context,
 `tx` is the transaction, and `cancellationToken` carries request cancellation.
 
+The PostgreSQL permissions test verifies an append using the runtime role,
+a read using the reviewer role, and rejection of updates, deletes and truncation.
+
 ## Dashboard sign-in with PKCE
 
 The browser saves a short-lived state and verifier across the redirect.
@@ -70,3 +76,6 @@ it has the verifier. Try the mismatching-state case in the browser fixture.
 The token exchange count must stay at zero. PKCE means Proof Key for Code
 Exchange, S256 is the SHA-256 challenge method, and `base64Url` encodes
 bytes for a URL. Access tokens disappear on sign-out or expiry.
+
+The one-time callback exercise confirms that reopening the same callback
+URL leaves the exchange count at one.

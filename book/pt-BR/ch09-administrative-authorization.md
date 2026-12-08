@@ -30,6 +30,9 @@ dentro do escopo. `principal` contém os atributos autenticados.
 `SingleString` rejeita atributos duplicados, malformados ou muito longos.
 HTTP 401 indica acesso não autorizado.
 
+A validação administrativa também rejeita nomes de campos JWT repetidos e
+papéis duplicados. JWT significa JSON Web Token.
+
 ## Auditoria transacional
 
 As duas mutações administrativas agora são confirmadas com seu registro de
@@ -50,6 +53,10 @@ auditoria e confira a sessão pendente e a lista vazia após a inserção
 rejeitada. EF Core é o mapeador de dados do .NET. `db` é o contexto,
 `tx` a transação e `cancellationToken` sinaliza cancelamento.
 
+O teste de permissões do PostgreSQL verifica a inserção com o papel de
+execução, a leitura com o papel de revisão e a rejeição de atualizações,
+exclusões e truncamento da tabela.
+
 ## Entrada no painel com PKCE
 
 O navegador guarda um estado temporário e um verificador durante o
@@ -68,3 +75,6 @@ depois demonstra que tem o verificador. Execute o teste de estado incorreto.
 O total de trocas deve ser zero. PKCE é Proof Key for Code Exchange,
 S256 é o método de desafio SHA-256 e `base64Url` codifica bytes para uma
 URL. O token é apagado ao sair ou expirar.
+
+O teste de callback de uso único confirma que reabrir a mesma URL mantém
+a contagem de trocas em um.
