@@ -18,6 +18,11 @@ The architecture specification is authoritative for protocol and topology. `.agc
 
 Name branches `feat/<slug>` for additive work and `fix/<slug>` for bug fixes. Use Conventional Commits and the Git identity configured for the repository. Do not add AI attribution trailers such as `Generated with ...` or `Co-Authored-By`. The pull-request check validates branch names and commit subjects.
 
+## Contribution language and review
+
+- Write source code identifiers and comments, branch names, commit subjects and messages, issue titles and descriptions, and pull request titles and descriptions in English. Use English for technical review summaries and test evidence. The multilingual ebook and localized user-facing content are explicit exceptions.
+- Use one scoped branch and one pull request per issue. Link the issue and document dependencies between pull requests. Keep pull requests open for maintainer validation; do not merge automatically when review has been reserved for the maintainer.
+
 ## Milestone status
 
 - **Milestone 3 (control-plane components) delivered.** Schema lives in EF Core
