@@ -294,3 +294,26 @@ pub(crate) async fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
   recovery observed; 32 Rust tests, 3 Go tests, 3 C# tests. The HTTP
   heartbeat and in-memory registry are deliberately temporary — they are
   replaced by gRPC and PostgreSQL in the control-plane milestone.
+
+## NodeChannel heartbeat migration
+
+The current telemetry exercise uses the same authenticated NodeChannel
+as a deployed agent. The [migration runbook](../../docs/heartbeat-migration.md)
+records the HTTP fixture and the supported migration and rollback steps.
+
+```csharp
+        if (!HeartbeatAuth.Enabled(app.Configuration))
+        {
+            return Task.CompletedTask;
+        }
+```
+
+The first line reads the explicit legacy setting. The return finishes
+endpoint registration before the route is added. As an exercise, run the
+disabled heartbeat HTTP contract test and compare the 404 from the
+old route with the 200 from liveness. HTTP 404 means the resource is absent.
+mTLS is mutual Transport Layer Security. NodeChannel is the authenticated
+gRPC stream, and `app.Configuration` holds the deployment settings.
+
+The hosted NodeChannel lab exercises telemetry, recovery after stream
+interruption, and local session expiry across an agent restart.

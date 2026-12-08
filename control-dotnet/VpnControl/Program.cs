@@ -7,15 +7,7 @@ using VpnControl.Security;
 using VpnControl.Services;
 using VpnControl.Workers;
 
-// M3 adds persistent sessions and the mTLS NodeChannel alongside the M1
-// in-memory heartbeat registry. The legacy HTTP heartbeat stays until
-// the agent binary is wired to gRPC during M4 integration.
-//
-// SECURITY: the heartbeat endpoint answers only to the shared
-// X-Heartbeat-Token secret (not the NodeChannel's mTLS identity) and must
-// never face a network: the service
-// refuses to start without a token or on any non-loopback URL, however
-// the URL is configured.
+// Retire the legacy HTTP intake independently of the loopback boundary.
 var builder = WebApplication.CreateBuilder(args);
 SystemdCredentialConfiguration.AddCredentials(
     builder.Configuration, Environment.GetEnvironmentVariable("CREDENTIALS_DIRECTORY"));
@@ -77,11 +69,10 @@ if (!string.IsNullOrEmpty(app.Configuration["VpnControl:ConnectionString"]) &&
     await scope.ServiceProvider.GetRequiredService<ControlDbContext>().Database.MigrateAsync();
 }
 
-// Token check stays fail-closed — the process never reaches Run() without
-// it — but reads app.Configuration after Build so test hosts can inject
-// the secret through ConfigureAppConfiguration instead of process-wide
-// environment variables.
-HeartbeatAuth.RequireToken(app.Configuration);
+if (HeartbeatAuth.Enabled(app.Configuration))
+{
+    HeartbeatAuth.RequireToken(app.Configuration);
+}
 
 await app.MapRegisteredEndpointsAsync();
 app.MapGrpcService<NodeChannelService>();

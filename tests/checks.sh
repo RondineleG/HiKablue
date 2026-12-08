@@ -131,8 +131,8 @@ run_step "coverage collector self-test (fixtures + stubs)" bash tests/coverage.t
 if [ "$run_lab" -eq 1 ]; then
     run_step "lab integration: ip netns ping (sudo)" \
         sudo tests/lab/netns-ping.sh engine-rust/target/release/vpn-engine
-    run_step "lab integration: telemetry demo (end to end)" \
-        tests/lab/telemetry-demo.sh
+    run_step "lab integration: NodeChannel telemetry (end to end)" \
+        tests/lab/session-e2e.sh --telemetry
     run_step "lab integration: telemetry demo preserves foreign resources (sudo)" \
         sudo tests/lab/telemetry-demo-safety.test.sh
     run_step "lab integration: milestone 4 sessions normal revocation" \

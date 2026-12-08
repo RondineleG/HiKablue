@@ -20,6 +20,11 @@ public sealed class HeartbeatEndpoint : BaseEndPoint<Node>, IEndpointAsync
 
     public Task RegisterAsync(WebApplication app)
     {
+        if (!HeartbeatAuth.Enabled(app.Configuration))
+        {
+            return Task.CompletedTask;
+        }
+
         app.MapPost(Route, HandleAsync)
             .WithName("RegisterNodeHeartbeat")
             .WithSummary("Register node heartbeat")
