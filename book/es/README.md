@@ -12,6 +12,7 @@ Ediciones: [English](../en/README.md) · [Português (Brasil)](../pt-BR/README.m
 | 6 | 6 | `ch06-wireguard-split-tunnel` | [WireGuard y una ruta explícita de túnel dividido](ch06-wireguard-split-tunnel.md) |
 | 7 | 6 | `ch07-full-tunnel-operation` | [Túnel completo WireGuard y operación del nodo](ch07-full-tunnel-operation.md) |
 | 8 | Después del MVP | `ch08-managed-client-operations` | [Clientes supervisados y operaciones](ch08-managed-client-operations.md) |
+| 9 | Después del MVP | `ch09-administrative-authorization` | [Autorización administrativa](ch09-administrative-authorization.md) |
 
 La [especificación de arquitectura](../../vpn-debian-specification.md) define
 la hoja de ruta y los criterios de aceptación. `tests/book/check-parity.sh`

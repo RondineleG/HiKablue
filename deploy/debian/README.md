@@ -473,13 +473,39 @@ control address, the exit peer's latest handshake, and the local firewall.
 
 ## Operations dashboard and owner quota
 
-To enable the dashboard, set `VpnControl__OperationsDashboardEnabled=true`
-in `/etc/hikablue/control.env` and restart the control service. Open
-`/operations` over the same approved HTTPS origin used for the API. Enter the
-provisioned `admin-token`. The browser holds it in page memory and uses it to
-list node health, view the latest 100 live sessions, and request revocation.
-Dismiss the page to end its operator session. A `revoking` entry still counts
-as in use until the exit acknowledges removal.
+Register a public Authorization Code client with S256 PKCE at the configured
+issuer. Register the exact HTTPS `/operations` redirect URI. Allow its HTTPS
+origin in the token endpoint's CORS policy. Configure
+`VpnControl__OperationsDashboardEnabled=true` and
+`VpnControl__AdminAuthentication__Mode=Oidc`, then set these non-secret values
+under `VpnControl__DashboardAuthentication__` in the control environment.
+
+| Setting | Purpose |
+| --- | --- |
+| `ClientId` | Public client identifier, with no client secret |
+| `RedirectUri` | Canonical HTTPS origin followed by `/operations` |
+| `AuthorizationEndpoint` | Issuer's HTTPS authorization URL |
+| `TokenEndpoint` | Issuer's HTTPS token URL |
+| `LogoutEndpoint` | Optional same-issuer logout endpoint if it supports a public client identifier and the registered redirect |
+
+Open the canonical `/operations` URL and sign in at the identity provider.
+The browser requests only the configured administrative scope, validates the
+returned state, and keeps the bearer in page memory for at most 15 minutes
+and no longer than the issuer reports. Sign out clears local access and
+invokes provider logout when configured. The API independently verifies
+the bearer and applicable role for every action. Readers can view inventory.
+Operators can revoke a known session and approvers can submit a checked
+snapshot binding. A revoking session counts as in use until peer removal
+is acknowledged.
+
+Use the explicit Legacy mode only for an approved migration or rollback
+window ending at `VpnControl__AdminAuthentication__LegacyUntilUtc`. This
+dashboard has no legacy entry field. Before the cutoff, roll back to the
+previous approved dashboard release and matching encrypted configuration
+if needed. After the deployment owner approves the cutoff, retire and
+rotate the shared credential and update its packaged systemd load and
+provisioning configuration before removing the encrypted file. Until
+then keep it protected for the approved rollback window.
 
 Set `VpnControl__MaxConcurrentSessionsPerOwner` to a value between `1` and
 `1024` to limit `pending`, `active`, and `revoking` sessions across all exit

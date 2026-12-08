@@ -4,6 +4,7 @@ using VpnControl.Entities;
 using VpnControl.Interfaces.Configuration;
 using VpnControl.Models;
 using VpnControl.Security;
+using VpnControl.Services;
 using VpnControl.UseCases.Nodes;
 
 namespace VpnControl.Endpoints.V1.Nodes;
@@ -19,20 +20,25 @@ public sealed class GetNodesEndpoint : BaseEndPoint<Node>, IEndpointAsync
         ConfigureEndpoint(app.MapGet(Route, HandleAsync))
             .WithName("GetNodesV1")
             .WithSummary("List nodes")
-            .WithDescription("Lists nodes in the heartbeat registry. Requires X-Admin-Token.")
+            .WithDescription("Lists nodes in the heartbeat registry. Requires administrative read access.")
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status200OK);
 
         return Task.CompletedTask;
     }
 
-    private static Task<IResult> HandleAsync(
+    private static async Task<IResult> HandleAsync(
         HttpContext http,
         [FromServices] IGetNodesUseCase useCase,
         [FromServices] IConfiguration configuration,
-        [FromServices] ILoggerFactory loggerFactory) =>
-        AdminAuth.IsAuthorized(http.Request, configuration)
-            ? HandleUseCase(useCase, new GetNodesRequest(),
-                loggerFactory.CreateLogger<GetNodesEndpoint>(), http.RequestAborted)
-            : Task.FromResult(Results.Unauthorized());
+        [FromServices] ILoggerFactory loggerFactory)
+    {
+        if (await AdminAuth.ResolveAsync(http, configuration, AdminCapability.Read) is null)
+        {
+            await AdminAudit.DeniedAsync(http, "node_inventory", null, "authorization");
+            return Results.Unauthorized();
+        }
+        return await HandleUseCase(useCase, new GetNodesRequest(),
+            loggerFactory.CreateLogger<GetNodesEndpoint>(), http.RequestAborted);
+    }
 }
