@@ -73,7 +73,10 @@ public sealed class GetSessionUseCase(ISessionService sessions) : IGetSessionUse
             return RequestResult<SessionView>.WithError(result.ErrorMessage ?? result.Message,
                 result.IsSuccess ? EResultStatus.HasError : result.Status);
         }
-        return RequestResult<SessionView>.Success(result.Data);
+        var view = request.IsAdmin
+            ? result.Data with { EgressKey = null, IngressKey = null, SenderIndex = null, PeerIndex = null }
+            : result.Data;
+        return RequestResult<SessionView>.Success(view);
     }
 }
 

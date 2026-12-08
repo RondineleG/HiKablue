@@ -12,7 +12,7 @@ namespace VpnControl.Endpoints.V1.Sessions;
 /// /v1/sessions — create (POST, Idempotency-Key), read (GET/{id}), revoke
 /// (DELETE/{id}). Lab identity: X-Subject names the owner; the one-time
 /// X-Session-Token capability returned by POST authorizes owner access.
-/// X-Admin-Token matches VpnControl:AdminToken for administrative access.
+/// Administrative access is scoped to the requested operation.
 /// Every response carries Cache-Control: no-store (session material).
 public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
 {
@@ -78,7 +78,7 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
     {
         http.Response.Headers.CacheControl = "no-store";
         var sessionToken = http.Request.Headers[SessionTokenHeader].ToString();
-        var admin = AdminAuth.IsAuthorized(http.Request, configuration);
+        var admin = await AdminAuth.ResolveAsync(http, configuration, AdminCapability.Read) is not null;
         var subject = admin ? "" : await SessionIdentity.ResolveAsync(http, configuration);
         if (subject is null || (!admin && string.IsNullOrWhiteSpace(sessionToken)))
         {
@@ -97,7 +97,7 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
     {
         http.Response.Headers.CacheControl = "no-store";
         var sessionToken = http.Request.Headers[SessionTokenHeader].ToString();
-        var admin = AdminAuth.IsAuthorized(http.Request, configuration);
+        var admin = await AdminAuth.ResolveAsync(http, configuration, AdminCapability.Revoke) is not null;
         var subject = admin ? "" : await SessionIdentity.ResolveAsync(http, configuration);
         if (subject is null || (!admin && string.IsNullOrWhiteSpace(sessionToken)))
         {

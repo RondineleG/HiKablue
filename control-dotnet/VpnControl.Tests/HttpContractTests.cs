@@ -29,6 +29,8 @@ public class HttpContractTests : IClassFixture<WebApplicationFactory<Program>>
                     new Dictionary<string, string?>
                     {
                         ["VpnControl:HeartbeatToken"] = TestToken,
+                        ["VpnControl:AdminAuthentication:Mode"] = "Legacy",
+                        ["VpnControl:AdminAuthentication:LegacyUntilUtc"] = "2099-01-01T00:00:00Z",
                         ["VpnControl:AdminToken"] = AdminToken
                     })))
             .CreateClient();

@@ -25,7 +25,7 @@ public sealed class SnapshotOverrideEndpoint : IEndpointAsync
         ControlDbContext db, IConfiguration configuration, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
-        if (!AdminAuth.IsAuthorized(http.Request, configuration))
+        if (await AdminAuth.ResolveAsync(http, configuration, AdminCapability.Read) is null)
         {
             return Results.Unauthorized();
         }
@@ -59,7 +59,7 @@ public sealed class SnapshotOverrideEndpoint : IEndpointAsync
         SnapshotOverrideRequest request, ControlDbContext db, NodeStreamRegistry streams,
         IConfiguration configuration, ILogger<SnapshotOverrideEndpoint> logger, CancellationToken ct)
     {
-        if (!AdminAuth.IsAuthorized(http.Request, configuration))
+        if (await AdminAuth.ResolveAsync(http, configuration, AdminCapability.ApproveSnapshot) is null)
         {
             return Results.Unauthorized();
         }
