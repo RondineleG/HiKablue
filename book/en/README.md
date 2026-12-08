@@ -12,6 +12,7 @@ Editions: [Español](../es/README.md) · [Português (Brasil)](../pt-BR/README.m
 | 6 | 6 | `ch06-wireguard-split-tunnel` | [WireGuard and an Explicit Split Route](ch06-wireguard-split-tunnel.md) |
 | 7 | 6 | `ch07-full-tunnel-operation` | [WireGuard Full Tunnel and Node Operations](ch07-full-tunnel-operation.md) |
 | 8 | Post-MVP | `ch08-managed-client-operations` | [Managed Clients and Operations](ch08-managed-client-operations.md) |
+| 9 | Post-MVP | `ch09-administrative-authorization` | [Administrative authorization](ch09-administrative-authorization.md) |
 
 The [architecture specification](../../vpn-debian-specification.md) defines the
 roadmap and acceptance criteria. `tests/book/check-parity.sh` compares chapter

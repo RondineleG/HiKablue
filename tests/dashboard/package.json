@@ -1,0 +1,6 @@
+{
+  "name": "hikablue-dashboard-tests",
+  "private": true,
+  "scripts": { "test": "node --test dashboard.test.cjs" },
+  "devDependencies": { "playwright-core": "1.65.2" }
+}

@@ -105,7 +105,9 @@ start_engine() {
 }
 
 echo "== control plane up (unprivileged, loopback only)"
-ASPNETCORE_URLS=$CTRL_URL VpnControl__HeartbeatToken="$HB_TOKEN" VpnControl__AdminToken="$ADMIN_TOKEN" \
+ASPNETCORE_URLS=$CTRL_URL VpnControl__HeartbeatToken="$HB_TOKEN" VpnControl__AdminAuthentication__Mode=Legacy \
+            VpnControl__AdminAuthentication__LegacyUntilUtc="$(date -u -d '1 hour' +%FT%TZ)" \
+            VpnControl__AdminToken="$ADMIN_TOKEN" \
     dotnet run --project control-dotnet/VpnControl \
     --no-build >"$CTRL_LOG" 2>&1 &
 CTRL_PID=$!

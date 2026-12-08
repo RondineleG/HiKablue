@@ -80,6 +80,21 @@ PR is merged, record the successful PR and `main` run links and SHAs.
 Commit validation applies only to the PR. Local validation and historical
 runs cannot supply hosted evidence for a new SHA.
 
+## Test the operations dashboard
+
+On a workstation with Node.js and Chromium, use the pinned fixture
+dependency and run the browser suite from the repository root.
+
+```bash
+npm ci --prefix tests/dashboard
+npm test --prefix tests/dashboard
+```
+
+Set `CHROMIUM_PATH` if Chromium is installed outside `/usr/bin/chromium`.
+The browser uses test-only routes for the issuer and the API. The .NET
+HTTP tests verify deployment settings, CSP and the bearer capabilities
+endpoint against the application.
+
 ## Dependency and secret scanning
 
 The [security workflow](../.github/workflows/security.yml) scans the checked-out

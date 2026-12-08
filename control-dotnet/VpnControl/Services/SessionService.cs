@@ -19,7 +19,8 @@ public interface ISessionService
     Task<RequestResult<SessionView>> GetSessionAsync(Guid sessionId, string subject, bool isAdmin,
         string? sessionToken = null, CancellationToken cancellationToken = default);
     Task<RequestResult<SessionView>> RevokeSessionAsync(Guid sessionId, string subject, bool isAdmin,
-        string? sessionToken = null, CancellationToken cancellationToken = default);
+        string? sessionToken = null, CancellationToken cancellationToken = default,
+        AdminAuditContext? audit = null);
 }
 
 /// IPAM + session lifecycle on PostgreSQL (ADR-0001). Every write bundles
@@ -389,7 +390,8 @@ public sealed class SessionService(
     }
 
     public async Task<RequestResult<SessionView>> RevokeSessionAsync(Guid sessionId, string subject, bool isAdmin,
-        string? sessionToken = null, CancellationToken cancellationToken = default)
+        string? sessionToken = null, CancellationToken cancellationToken = default,
+        AdminAuditContext? audit = null)
     {
         var row = await db.Sessions.FirstOrDefaultAsync(s => s.SessionId == sessionId, cancellationToken);
         if (row is null || (!isAdmin &&
@@ -449,6 +451,10 @@ public sealed class SessionService(
                     session_id = row.SessionId, lab_session_id = row.LabSessionId, reason = "user_revoked"
                 })
             });
+        }
+        if (audit is not null)
+        {
+            AdminAudit.Add(db, audit, "session_revoke", sessionId, "committed", "revocation_pending");
         }
         await db.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
