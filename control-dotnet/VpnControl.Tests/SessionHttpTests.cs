@@ -13,6 +13,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using Npgsql;
 using Testcontainers.PostgreSql;
 using VpnControl.Data;
 using VpnControl.Models;
@@ -213,10 +214,22 @@ public sealed class SessionHttpTests : IAsyncLifetime
         {
             Assert.Equal(HttpStatusCode.Unauthorized, await Request(HttpMethod.Get, "/v1/nodes", rejected));
         }
+        var nonexistentSession = Guid.NewGuid();
         Assert.Equal(HttpStatusCode.Unauthorized, await Request(
-            HttpMethod.Delete, $"/v1/sessions/{Guid.NewGuid()}", Token("vpn-session-operator")));
-        Assert.Equal(HttpStatusCode.Unauthorized, await Request(HttpMethod.Post,
-            $"/v1/nodes/edge-1/snapshots/{Guid.NewGuid()}/authorize", Token("vpn-snapshot-approver"), new { }));
+            HttpMethod.Delete, $"/v1/sessions/{nonexistentSession}", Token()));
+        Assert.Equal(HttpStatusCode.NotFound, await Request(
+            HttpMethod.Delete, $"/v1/sessions/{nonexistentSession}", Token("vpn-session-operator")));
+        var authorize = $"/v1/nodes/edge-1/snapshots/{Guid.NewGuid()}/authorize";
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            await Request(HttpMethod.Post, authorize, Token("vpn-session-operator"), new { }));
+        Assert.Equal(HttpStatusCode.BadRequest,
+            await Request(HttpMethod.Post, authorize, Token("vpn-snapshot-approver"), new { }));
+        using var auditScope = factory.Services.CreateScope();
+        var db = auditScope.ServiceProvider.GetRequiredService<ControlDbContext>();
+        var denied = await db.AdminAudit.AsNoTracking()
+            .Where(row => row.TargetId == nonexistentSession).ToListAsync();
+        Assert.Contains(denied, row => row.Subject == "operator" && row.Role == "unassigned");
+        Assert.Contains(denied, row => row.Subject == "operator" && row.Role == "vpn-session-operator");
     }
 
     [Fact]
@@ -412,12 +425,66 @@ public sealed class SessionHttpTests : IAsyncLifetime
         using var payload = JsonDocument.Parse(row.Payload);
         var audit = payload.RootElement.GetProperty("force_authorization");
         Assert.Equal("lab-admin", audit.GetProperty("AuthorizedBy").GetString());
-        Assert.Equal(authorization.reason, audit.GetProperty("Reason").GetString());
+        Assert.Equal("operator_confirmation", audit.GetProperty("Reason").GetString());
+        Assert.DoesNotContain(authorization.reason, row.Payload);
+        var persisted = await db.AdminAudit.SingleAsync(entry => entry.TargetId == row.CommandId &&
+            entry.Outcome == "committed");
+        Assert.Equal("lab-admin", persisted.Subject);
+        Assert.Equal(backend, persisted.BackendId);
+        Assert.Equal(2L, persisted.SnapshotRevision);
+        Assert.Equal(authorization.sha256, persisted.SnapshotDigest);
+        Assert.NotEqual(Guid.Empty, persisted.CorrelationId);
+        Assert.Equal(2, await db.AdminAudit.CountAsync(entry => entry.TargetId == row.CommandId &&
+            entry.Outcome == "denied"));
         Assert.True(OutboxDispatcherWorker.BuildCommand(row, stream, DateTimeOffset.UtcNow)!.SyncState.Force);
         Assert.False(OutboxDispatcherWorker.BuildCommand(row, stream with { BackendInstanceId = "instance-2" },
             DateTimeOffset.UtcNow)!.SyncState.Force);
         using var duplicate = await _client.SendAsync(Req(HttpMethod.Post, path + "/authorize", admin: true, body: authorization));
         Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+    }
+
+    [Fact]
+    public async Task AuditWriteFailureRollsBackRevocationAndRetryCommitsExactlyOnce()
+    {
+        using var created = await _client.SendAsync(Req(HttpMethod.Post, "/v1/sessions", body: new { }));
+        using var payload = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        var id = payload.RootElement.GetProperty("data").GetProperty("sessionId").GetGuid();
+        var path = $"/v1/sessions/{id}";
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ControlDbContext>();
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE FUNCTION fail_audit_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'fixture rejected insert'; END;
+            $$;
+            CREATE TRIGGER fail_audit_fixture BEFORE INSERT ON admin_audit
+            FOR EACH STATEMENT EXECUTE FUNCTION fail_audit_fixture();
+            """);
+
+        using var failed = await _client.SendAsync(Req(HttpMethod.Delete, path, admin: true));
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        Assert.Equal(SessionStatus.Pending, (await db.Sessions.AsNoTracking().SingleAsync()).Status);
+        Assert.False(await db.Outbox.AnyAsync(row => row.CommandType == "RevokePeer"));
+        Assert.False(await db.AdminAudit.AnyAsync());
+
+        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_audit_fixture ON admin_audit");
+        var retries = await Task.WhenAll(Enumerable.Range(0, 2)
+            .Select(_ => _client.SendAsync(Req(HttpMethod.Delete, path, admin: true))));
+        Assert.All(retries, response =>
+        {
+            using (response)
+            {
+                Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+            }
+        });
+        Assert.Equal(SessionStatus.Revoking, (await db.Sessions.AsNoTracking().SingleAsync()).Status);
+        Assert.Equal(1, await db.Outbox.CountAsync(row => row.CommandType == "RevokePeer"));
+        var audit = await db.AdminAudit.SingleAsync();
+        Assert.Equal(id, audit.TargetId);
+        Assert.Equal("session_revoke", audit.Operation);
+        Assert.Equal("committed", audit.Outcome);
+        var blocked = await Assert.ThrowsAsync<PostgresException>(() =>
+            db.Database.ExecuteSqlRawAsync("DELETE FROM admin_audit"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, blocked.SqlState);
     }
 
     [Fact]

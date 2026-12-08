@@ -29,3 +29,23 @@ delimita o uso. O público identifica a API. Um papel concede uma operação
 dentro do escopo. `principal` contém os atributos autenticados.
 `SingleString` rejeita atributos duplicados, malformados ou muito longos.
 HTTP 401 indica acesso não autorizado.
+
+## Auditoria transacional
+
+As duas mutações administrativas agora são confirmadas com seu registro de
+auditoria. O registro contém autor verificado, operação, alvo, resultado,
+horário e correlação. Aprovar um instantâneo também registra o motor, a
+revisão e o resumo. O [manual](../../docs/admin-audit.md) explica privacidade
+e acesso.
+
+```csharp
+        await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+```
+
+A primeira linha envia as alterações de sessão, fila e auditoria ao banco.
+A segunda confirma a transação compartilhada. Se uma falhar, a operação
+não informa sucesso. Execute como exercício o teste HTTP de falha de
+auditoria e confira a sessão pendente e a lista vazia após a inserção
+rejeitada. EF Core é o mapeador de dados do .NET. `db` é o contexto,
+`tx` a transação e `cancellationToken` sinaliza cancelamento.

@@ -27,6 +27,7 @@ public sealed class SnapshotOverrideEndpoint : IEndpointAsync
         http.Response.Headers.CacheControl = "no-store";
         if (await AdminAuth.ResolveAsync(http, configuration, AdminCapability.Read) is null)
         {
+            await AdminAudit.DeniedAsync(http, "snapshot_read", commandId, "authorization");
             return Results.Unauthorized();
         }
 
@@ -59,10 +60,36 @@ public sealed class SnapshotOverrideEndpoint : IEndpointAsync
         SnapshotOverrideRequest request, ControlDbContext db, NodeStreamRegistry streams,
         IConfiguration configuration, ILogger<SnapshotOverrideEndpoint> logger, CancellationToken ct)
     {
-        if (await AdminAuth.ResolveAsync(http, configuration, AdminCapability.ApproveSnapshot) is null)
+        var actor = await AdminAuth.ResolveAsync(http, configuration, AdminCapability.ApproveSnapshot,
+            oidcMutationAudited: true);
+        if (actor is null)
         {
+            await AdminAudit.DeniedAsync(http, "snapshot_approve", commandId, "authorization");
             return Results.Unauthorized();
         }
+
+        var audit = new AdminAuditContext(actor, AdminAudit.CorrelationId());
+        IResult result;
+        try
+        {
+            result = await ApproveBoundAsync(nodeId, commandId, request, db, streams, audit, logger, ct);
+        }
+        catch (DbUpdateException)
+        {
+            logger.LogWarning("Could not commit snapshot approval and its administrative audit event");
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        if (result is IStatusCodeHttpResult { StatusCode: not StatusCodes.Status202Accepted })
+        {
+            await AdminAudit.DeniedAsync(http, "snapshot_approve", commandId, "binding_rejected", actor);
+        }
+        return result;
+    }
+
+    private static async Task<IResult> ApproveBoundAsync(string nodeId, Guid commandId,
+        SnapshotOverrideRequest request, ControlDbContext db, NodeStreamRegistry streams, AdminAuditContext audit,
+        ILogger<SnapshotOverrideEndpoint> logger, CancellationToken ct)
+    {
         var reason = request.Reason?.Trim();
         if (string.IsNullOrWhiteSpace(request.BackendInstanceId) || request.Revision <= 0 ||
             request.Sha256 is not { Length: 64 } || !request.Sha256.All(Uri.IsHexDigit) ||
@@ -101,9 +128,10 @@ public sealed class SnapshotOverrideEndpoint : IEndpointAsync
         }
 
         var editedPayload = JsonNode.Parse(row.Payload)!.AsObject();
-        editedPayload[SnapshotAuthorization.PropertyName] = JsonSerializer.SerializeToNode(
-            new SnapshotAuthorization(nodeId, request.BackendInstanceId, row.Revision, Convert.ToHexString(digest),
-                "lab-admin", reason, DateTimeOffset.UtcNow));
+        var binding = new SnapshotAuthorization(nodeId, request.BackendInstanceId, row.Revision,
+            Convert.ToHexString(digest), audit.Actor.Subject, "operator_confirmation", DateTimeOffset.UtcNow, audit.Actor.Issuer);
+        editedPayload[SnapshotAuthorization.PropertyName] = JsonSerializer.SerializeToNode(binding);
+        AdminAudit.Add(db, audit, "snapshot_approve", commandId, "committed", "confirmed_binding", binding);
         row.Payload = editedPayload.ToJsonString();
         if (row.Status == "pending")
         {

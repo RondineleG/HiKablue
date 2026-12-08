@@ -32,3 +32,22 @@ limits the intended use. The audience identifies the API. A role grants an
 operation within that scope. `principal` contains the authenticated
 claims. `SingleString` rejects duplicate, malformed or oversized claims.
 HTTP 401 is an unauthorized response.
+
+## Transactional audit
+
+Both administrative mutations now commit with their audit record. The record
+holds verified actor, operation, target, result, time and trace correlation.
+Snapshot approval also records its backend, revision and digest. The
+[operator runbook](../../docs/admin-audit.md) explains privacy and access.
+
+```csharp
+        await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+```
+
+The first line sends the tracked session, outbox and audit changes to the
+database. The second commits their shared transaction. If either fails,
+the operation does not report success. Run the audit failure HTTP test as
+an exercise and check the pending session and empty audit list after the
+rejected insert. EF Core is the .NET database mapper. `db` is the context,
+`tx` is the transaction, and `cancellationToken` carries request cancellation.

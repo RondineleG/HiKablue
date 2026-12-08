@@ -4,6 +4,7 @@ using VpnControl.Entities;
 using VpnControl.Interfaces.Configuration;
 using VpnControl.Models;
 using VpnControl.Security;
+using VpnControl.Services;
 using VpnControl.UseCases.Nodes;
 
 namespace VpnControl.Endpoints.V1.Nodes;
@@ -30,9 +31,14 @@ public sealed class GetNodesEndpoint : BaseEndPoint<Node>, IEndpointAsync
         HttpContext http,
         [FromServices] IGetNodesUseCase useCase,
         [FromServices] IConfiguration configuration,
-        [FromServices] ILoggerFactory loggerFactory) =>
-        await AdminAuth.ResolveAsync(http, configuration, AdminCapability.Read) is not null
-            ? await HandleUseCase(useCase, new GetNodesRequest(),
-                loggerFactory.CreateLogger<GetNodesEndpoint>(), http.RequestAborted)
-            : Results.Unauthorized();
+        [FromServices] ILoggerFactory loggerFactory)
+    {
+        if (await AdminAuth.ResolveAsync(http, configuration, AdminCapability.Read) is null)
+        {
+            await AdminAudit.DeniedAsync(http, "node_inventory", null, "authorization");
+            return Results.Unauthorized();
+        }
+        return await HandleUseCase(useCase, new GetNodesRequest(),
+            loggerFactory.CreateLogger<GetNodesEndpoint>(), http.RequestAborted);
+    }
 }

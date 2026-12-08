@@ -26,7 +26,7 @@ public sealed class SessionUseCasesTests
 
         public Task<RequestResult<SessionView>> RevokeSessionAsync(Guid sessionId,
             string subject, bool isAdmin, string? sessionToken = null,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default, AdminAuditContext? audit = null) =>
             Task.FromResult(result);
     }
 

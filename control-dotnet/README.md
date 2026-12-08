@@ -156,8 +156,8 @@ literal allowlisted role values. Keep the user-session scope separate.
 | Role | Capability |
 | --- | --- |
 | `vpn-operations-reader` | Read node and session inventory, inspect a session without its keys, and inspect snapshot metadata |
-| `vpn-session-operator` | Administrative revocation, gated until the transactional audit migration |
-| `vpn-snapshot-approver` | Approve an exact snapshot, gated until the transactional audit migration |
+| `vpn-session-operator` | Administrative revocation with a transactional audit record |
+| `vpn-snapshot-approver` | Approve an exact snapshot with a transactional audit record |
 
 Unconfigured administration is disabled. An existing lab or dashboard
 deployment must explicitly choose `Legacy` and set
@@ -168,3 +168,7 @@ that also supply Authorization. In OIDC mode the shared token has no effect.
 Preserve the prior settings and cutoff in the timed rollback plan, and
 schedule dashboard and administrative mutation rollout after their follow-up
 changes. Session owners still require their identity and session capability.
+
+The [audit migration and operator runbook](../docs/admin-audit.md)
+describe transactional failure behavior, database access, retention,
+and rollback. Deploy the migration before enabling administrative mutations.
