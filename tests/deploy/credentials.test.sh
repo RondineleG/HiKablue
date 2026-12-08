@@ -128,3 +128,18 @@ backup="$tmp/root/etc/hikablue/credentials/backup/current"
 [ "$(stat -c %a "$backup/pgpass")" = 600 ]
 
 echo "PASS: credentials are encrypted, rotated atomically, and safely rolled back"
+
+chmod 0600 "$tmp/source/connection-string"
+rm -- "$tmp/source/heartbeat-token"
+if bash "$repo_root/deploy/debian/provision-credentials.sh" \
+    --role control --source-dir "$tmp/source" --root "$tmp/root" >/dev/null 2>&1; then
+    echo 'FAIL: enabled legacy heartbeat accepted a missing credential' >&2
+    exit 1
+fi
+bash "$repo_root/deploy/debian/provision-credentials.sh" --role control \
+    --without-legacy-heartbeat --source-dir "$tmp/source" --root "$tmp/root" >/dev/null
+test ! -e "$role/current/heartbeat-token"
+bash "$repo_root/deploy/debian/provision-credentials.sh" \
+    --role control --rollback --root "$tmp/root" >/dev/null
+test -f "$role/current/heartbeat-token"
+echo 'PASS: explicitly disabled heartbeat permits credential staging and rollback'

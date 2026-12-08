@@ -313,3 +313,23 @@ pub(crate) async fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
   caída y recuperación observadas; 32 tests de Rust, 3 de Go, 3 de C#. El
   heartbeat HTTP y el registro en memoria son deliberadamente temporales —
   serán reemplazados por gRPC y PostgreSQL en el hito del plano de control.
+
+## Migración de latidos a NodeChannel
+
+El ejercicio actual usa el mismo NodeChannel autenticado que un agente
+desplegado. El [manual](../../docs/heartbeat-migration.md) identifica la
+prueba HTTP histórica y los pasos de migración y reversión.
+
+```csharp
+        if (!HeartbeatAuth.Enabled(app.Configuration))
+        {
+            return Task.CompletedTask;
+        }
+```
+
+La primera línea lee la configuración explícita. El retorno termina el
+registro del punto de entrada antes de agregar la ruta. Como ejercicio,
+ejecuta la prueba de contrato HTTP y compara el 404 de la ruta anterior con
+el 200 del punto de vida. HTTP 404 indica que el recurso no existe. mTLS es
+seguridad de transporte mutua, NodeChannel es el flujo gRPC autenticado y
+`app.Configuration` contiene la configuración.

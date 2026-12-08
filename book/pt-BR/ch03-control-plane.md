@@ -629,3 +629,23 @@ a sessão ficou `revoked` e o lease chegou a zero. A não foi reativada.
 - `r8` — publicação de stream endurecida: streams substitutos ficam ocultos enquanto o registro não confirma e são publicados somente depois do commit da transação.
 - `r9` — Atualiza o contrato de sockets e o resumo do reinício com a recuperação da mesma sessão.
 - `r10` — A [issue #33](https://github.com/RondineleG/HiKablue/issues/33) estende o gate de qualidade a pushes na `main`.
+
+## Migração de heartbeats para NodeChannel
+
+O exercício atual usa o mesmo NodeChannel autenticado que um agente
+implantado. O [manual](../../docs/heartbeat-migration.md) identifica o caso
+HTTP histórico e descreve migração e reversão.
+
+```csharp
+        if (!HeartbeatAuth.Enabled(app.Configuration))
+        {
+            return Task.CompletedTask;
+        }
+```
+
+A primeira linha lê a configuração explícita. O retorno encerra o registro
+do ponto de entrada antes de adicionar a rota. Como exercício, execute
+o teste de contrato HTTP e compare o 404 da rota antiga com o 200 do
+ponto de verificação de vida. HTTP 404 indica recurso inexistente. mTLS é
+segurança mútua de transporte, NodeChannel é o fluxo gRPC autenticado e
+`app.Configuration` contém a configuração.

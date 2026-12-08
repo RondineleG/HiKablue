@@ -12,6 +12,9 @@ namespace VpnControl.Security;
 /// </summary>
 public static class HeartbeatAuth
 {
+    public const string EnabledKey = "VpnControl:LegacyHeartbeatEnabled";
+    public static bool Enabled(IConfiguration configuration) => configuration.GetValue(EnabledKey, true);
+
     public const string ConfigKey = "VpnControl:HeartbeatToken";
     public const string HeaderName = "X-Heartbeat-Token";
 
