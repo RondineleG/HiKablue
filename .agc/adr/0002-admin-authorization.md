@@ -1,6 +1,6 @@
 # ADR-0002 — OIDC roles and audit for administrative operations
 
-- **Status** Proposed. Implementation requires approval.
+- **Status** Approved.
 - **Date** 2026-12-05
 - **Related specification** [API surface and trust boundaries](../../vpn-debian-specification.md#5-integration-contracts)
 
