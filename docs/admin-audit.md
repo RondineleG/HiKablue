@@ -53,4 +53,7 @@ Run the signed-token, snapshot binding, and audit failure tests in
 `control-dotnet/VpnControl.Tests/SessionHttpTests.cs` against PostgreSQL.
 The audit failure fixture rejects an insert and verifies no session or
 outbox mutation escaped the transaction. Concurrent retries commit only
-one change and one matching audit record. A direct delete is rejected.
+one change and one matching audit record. The permissions fixture migrates
+a disposable PostgreSQL database, then tests EF inserts as the runtime role
+and reads as the separate reviewer. It verifies that updates, deletes and
+truncates are blocked even after those privileges are granted to the reviewer.

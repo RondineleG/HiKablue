@@ -51,3 +51,6 @@ the operation does not report success. Run the audit failure HTTP test as
 an exercise and check the pending session and empty audit list after the
 rejected insert. EF Core is the .NET database mapper. `db` is the context,
 `tx` is the transaction, and `cancellationToken` carries request cancellation.
+
+The PostgreSQL permissions test verifies an append using the runtime role,
+a read using the reviewer role, and rejection of updates, deletes and truncation.

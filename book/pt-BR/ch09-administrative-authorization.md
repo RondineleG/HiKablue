@@ -49,3 +49,7 @@ não informa sucesso. Execute como exercício o teste HTTP de falha de
 auditoria e confira a sessão pendente e a lista vazia após a inserção
 rejeitada. EF Core é o mapeador de dados do .NET. `db` é o contexto,
 `tx` a transação e `cancellationToken` sinaliza cancelamento.
+
+O teste de permissões do PostgreSQL verifica a inserção com o papel de
+execução, a leitura com o papel de revisão e a rejeição de atualizações,
+exclusões e truncamento da tabela.
