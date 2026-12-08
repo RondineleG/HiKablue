@@ -104,3 +104,23 @@ test row. Reproduce both checks using the
 [managed operations procedure](../../deploy/debian/README.md#reproduce-managed-operations).
 The network timings are laboratory measurements. Set the intended network's
 throughput, recovery, identity provider, and CA requirements before acceptance.
+
+## PostgreSQL failover
+
+The [failover runbook](../../docs/postgres-failover.md) measures the database
+recovery window. Fence the old primary, promote the standby, verify a write,
+and rebuild the old endpoint from the current primary. Reconnect the
+control plane only after verifying the new writer. RTO is the recovery time
+objective. RPO is the recovery point objective and accounts for work lost.
+
+The replica lab checks the role returned by PostgreSQL.
+
+```bash
+[[ $(standby -c 'SELECT pg_is_in_recovery()') = f ]]
+```
+
+The `standby` helper runs the client against the second endpoint. The
+`-c` flag sends one SQL statement and the Bash test expects false after
+promotion. For an exercise, find the same function invoked on the rebuilt
+member. Its result must be true because that member is now a read-only standby.
+Read the runbook for independent application-level verification.

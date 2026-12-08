@@ -106,3 +106,24 @@ recuperó una fila de prueba. Repite ambos ejercicios con el
 [procedimiento de operaciones](../../deploy/debian/README.md#reproduce-managed-operations).
 Las mediciones son del laboratorio. Define los requisitos de caudal,
 recuperación, emisor y CA de la red de destino antes de su aceptación.
+
+## Conmutación de PostgreSQL
+
+El [manual de conmutación](../../docs/postgres-failover.md) mide el intervalo
+de recuperación de la base de datos. Aísla el primario anterior, promueve la
+réplica, verifica una escritura y reconstruye el nodo anterior desde el
+nuevo primario. Reconecta el plano de control después de verificar el
+nuevo destino de escritura. RTO es el objetivo de tiempo de recuperación.
+RPO es el objetivo de punto de recuperación y mide el trabajo perdido.
+
+El laboratorio comprueba el rol devuelto por PostgreSQL.
+
+```bash
+[[ $(standby -c 'SELECT pg_is_in_recovery()') = f ]]
+```
+
+La función `standby` ejecuta el cliente hacia el segundo destino. La opción
+`-c` envía una sentencia SQL y la prueba Bash espera falso después de la
+promoción. Como ejercicio, busca la misma función en el miembro reconstruido.
+Debe devolver verdadero porque ahora es una réplica de solo lectura. El
+manual incluye la verificación independiente en la aplicación.

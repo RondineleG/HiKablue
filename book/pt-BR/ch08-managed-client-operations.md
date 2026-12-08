@@ -105,3 +105,24 @@ uma linha de teste. Reproduza os dois testes com o
 [procedimento de operação](../../deploy/debian/README.md#reproduce-managed-operations).
 As medições são do laboratório. Defina os requisitos de vazão, recuperação,
 provedor de identidade e CA da rede de destino antes do aceite.
+
+## Failover do PostgreSQL
+
+O [manual de failover](../../docs/postgres-failover.md) mede a janela de
+recuperação do banco. Isole o primário anterior, promova a réplica, verifique
+uma escrita e reconstrua o nó anterior a partir do novo primário. Reconecte o
+plano de controle após verificar o novo destino de escrita. RTO é o objetivo
+de tempo de recuperação. RPO é o objetivo de ponto de recuperação e mede
+o trabalho perdido.
+
+O laboratório verifica o papel retornado pelo PostgreSQL.
+
+```bash
+[[ $(standby -c 'SELECT pg_is_in_recovery()') = f ]]
+```
+
+A função `standby` executa o cliente no segundo destino. A opção `-c`
+envia uma instrução SQL e o teste Bash espera falso após a promoção.
+Como exercício, encontre a mesma função no membro reconstruído. Seu
+resultado deve ser verdadeiro porque esse membro agora é uma réplica
+somente leitura. O manual inclui a verificação independente na aplicação.

@@ -710,3 +710,24 @@ repositório.
 - `r8` — O status da sessão vincula a época a um backend autenticado. O laboratório de restauração cobre a recuperação em uma época menor com o cliente em execução.
 - `r9` — O teste offline compara as units instaladas com a release selecionada. O laboratório espera o HTTP responder antes de verificar o encaminhamento.
 - `r10` — Explica como o registro do reinício do agente é sincronizado e documenta o exercício pendente de upgrade e rollback sob systemd.
+
+## Failover do PostgreSQL
+
+O [manual de failover](../../docs/postgres-failover.md) mede a janela de
+recuperação do banco. Isole o primário anterior, promova a réplica, verifique
+uma escrita e reconstrua o nó anterior a partir do novo primário. Reconecte o
+plano de controle após verificar o novo destino de escrita. RTO é o objetivo
+de tempo de recuperação. RPO é o objetivo de ponto de recuperação e mede
+o trabalho perdido.
+
+O laboratório verifica o papel retornado pelo PostgreSQL.
+
+```bash
+[[ $(standby -c 'SELECT pg_is_in_recovery()') = f ]]
+```
+
+A função `standby` executa o cliente no segundo destino. A opção `-c`
+envia uma instrução SQL e o teste Bash espera falso após a promoção.
+Como exercício, encontre a mesma função no membro reconstruído. Seu
+resultado deve ser verdadeiro porque esse membro agora é uma réplica
+somente leitura. O manual inclui a verificação independente na aplicação.

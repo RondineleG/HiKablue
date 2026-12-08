@@ -701,3 +701,23 @@ repository.
 - `r8` — Session status couples the epoch to an authenticated backend. The database-restore lab exercises recovery at a lower epoch with the client still running.
 - `r9` — The offline rollback test compares the installed units with the selected release. The session lab checks HTTP readiness before forwarding validation.
 - `r10` — Explain the agent's synchronized restart logging and document the outstanding systemd upgrade and rollback exercise.
+
+## PostgreSQL failover
+
+The [failover runbook](../../docs/postgres-failover.md) measures the database
+recovery window. Fence the old primary, promote the standby, verify a write,
+and rebuild the old endpoint from the current primary. Reconnect the
+control plane only after verifying the new writer. RTO is the recovery time
+objective. RPO is the recovery point objective and accounts for work lost.
+
+The replica lab checks the role returned by PostgreSQL.
+
+```bash
+[[ $(standby -c 'SELECT pg_is_in_recovery()') = f ]]
+```
+
+The `standby` helper runs the client against the second endpoint. The
+`-c` flag sends one SQL statement and the Bash test expects false after
+promotion. For an exercise, find the same function invoked on the rebuilt
+member. Its result must be true because that member is now a read-only standby.
+Read the runbook for independent application-level verification.
