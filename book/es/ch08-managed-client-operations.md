@@ -106,3 +106,11 @@ recuperó una fila de prueba. Repite ambos ejercicios con el
 [procedimiento de operaciones](../../deploy/debian/README.md#reproduce-managed-operations).
 Las mediciones son del laboratorio. Define los requisitos de caudal,
 recuperación, emisor y CA de la red de destino antes de su aceptación.
+
+## Aceptación en la red de destino
+
+Ejecuta los modos aislados dividido, completo y OIDC firmado antes de probar la topología de destino. Acuerda los destinos autorizados, los datos sintéticos, el período de fallos, los umbrales y la reversión. Completa la matriz con medidas de latencia, caudal, itinerancia y limpieza. La prueba de Codex se detuvo al faltar las herramientas de WireGuard. La prueba de destino está pendiente.
+
+Lee el [registro de aceptación](../../docs/wireguard-network-acceptance.md). Como ejercicio, elige la dirección del servicio y el destino UDP externo del plan autorizado. Con el túnel dividido, compara las interfaces que muestra `ip -4 route get ADDRESS` con la referencia. La primera debe usar el túnel y la segunda la red subyacente. El comando solicita al núcleo que resuelva una ruta IPv4. OIDC es OpenID Connect, la capa de identidad de la prueba con tokens firmados.
+
+La matriz aislada alojada superó luego los tres modos. El túnel completo midió 37 ms de recuperación HTTP tras itinerancia y 33,5 Mbit/s de TCP en cada dirección.

@@ -401,6 +401,9 @@ to enable real user authentication and per-node pools.
 
 ## WireGuard target-network acceptance
 
+Use the [acceptance record](../../docs/wireguard-network-acceptance.md) for
+the isolated baseline, approval scope, measurement matrix, and rollback evidence.
+
 Use an approved node and two test clients with a test account at the
 configured issuer. Record the versions, node pools, allowed egress
 interface, control and UDP endpoints, resolver, and test service before
