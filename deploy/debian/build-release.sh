@@ -9,15 +9,21 @@ cd "$repo_root"
 
 force=0
 out=""
+release_version=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --force) force=1 ;;
+        --version)
+            [ "$#" -ge 2 ] || { echo "--version requires a version" >&2; exit 2; }
+            release_version=$2
+            shift
+            ;;
         --output)
             [ "$#" -ge 2 ] || { echo "--output requires a directory" >&2; exit 2; }
             out=$2
             shift
             ;;
-        *) echo "usage: $0 [--force] [--output DIR]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--force] [--version VERSION] [--output DIR]" >&2; exit 2 ;;
     esac
     shift
 done
@@ -29,6 +35,14 @@ if ! git diff --quiet 2>/dev/null || ! git diff --cached --quiet 2>/dev/null; th
 fi
 version=$(printf '%s' "$short_sha$dirty_suffix" | tr -cd 'A-Za-z0-9._-')
 [ -n "$version" ] || { echo "empty release version" >&2; exit 1; }
+if [ -n "$release_version" ]; then
+    [[ "$release_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] &&
+        [ -z "$(git status --porcelain)" ] || {
+        echo "versioned builds require a clean Git tree and a valid release version" >&2
+        exit 1
+    }
+    version=$release_version
+fi
 if [ -z "$out" ]; then
     out="$repo_root/artifacts/release/hikablue-$version"
 fi
@@ -49,7 +63,7 @@ cp engine-rust/target/release/vpn-engine "$out/bin/vpn-engine"
 cp engine-rust/target/release/vpn-cli "$out/bin/vpn-cli"
 
 echo "== build go agent"
-(cd agent-go && go build -o "$out/bin/vpn-agent" ./cmd/vpn-agent)
+(cd agent-go && go build -mod=readonly -trimpath -o "$out/bin/vpn-agent" ./cmd/vpn-agent)
 
 echo "== publish dotnet control plane"
 export PATH="$HOME/.dotnet:$PATH"

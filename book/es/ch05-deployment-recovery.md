@@ -719,3 +719,28 @@ credenciales al repositorio.
 - `r8` — El estado de sesión asocia la época con un backend autenticado. El laboratorio de restauración comprueba la recuperación en una época menor con el cliente en ejecución.
 - `r9` — La prueba offline compara las unidades instaladas con la release seleccionada. El laboratorio espera la disponibilidad de HTTP antes de verificar el reenvío.
 - `r10` — Explica cómo se sincroniza el registro del reinicio del agente y documenta el ejercicio pendiente de actualización y reversión bajo systemd.
+
+## Evidencia de versiones firmadas
+
+El flujo genera un archivo, un inventario, sumas de verificación y dos
+declaraciones firmadas. El [manual](../../docs/release-security.md)
+explica la revisión de origen, la identidad del flujo y el retiro de
+confianza. Verifica el candidato antes de extraerlo e instalarlo.
+
+```bash
+for artifact in "$archive" "$sbom" SHA256SUMS; do
+    gh attestation verify "$artifact" --bundle provenance.jsonl "${trust[@]}"
+done
+```
+
+El bucle enumera cada archivo y la interfaz de GitHub comprueba su
+resumen contra la procedencia firmada. Como ejercicio, ejecuta la prueba
+del verificador y revisa el caso manipulado. Debe rechazar los bytes
+modificados. SHA es un algoritmo de resumen seguro, SBOM es un inventario
+de componentes y CycloneDX es su formato. Una declaración firmada
+demuestra el vínculo con el origen. `--bundle` indica la prueba
+guardada y `trust` contiene repositorio, flujo y revisión esperados.
+
+El control de empaquetado comprueba que CycloneDX incluya los nombres y las
+versiones de todas las dependencias fijadas de Cargo, Go, ambos proyectos NuGet
+y la prueba del panel.

@@ -710,3 +710,28 @@ repositório.
 - `r8` — O status da sessão vincula a época a um backend autenticado. O laboratório de restauração cobre a recuperação em uma época menor com o cliente em execução.
 - `r9` — O teste offline compara as units instaladas com a release selecionada. O laboratório espera o HTTP responder antes de verificar o encaminhamento.
 - `r10` — Explica como o registro do reinício do agente é sincronizado e documenta o exercício pendente de upgrade e rollback sob systemd.
+
+## Evidências de versões assinadas
+
+O fluxo gera um arquivo, um inventário, somas de verificação e duas
+declarações assinadas. O [manual](../../docs/release-security.md)
+explica a revisão de origem, a identidade do fluxo e a retirada de
+confiança. Verifique o candidato antes de extrair e instalar.
+
+```bash
+for artifact in "$archive" "$sbom" SHA256SUMS; do
+    gh attestation verify "$artifact" --bundle provenance.jsonl "${trust[@]}"
+done
+```
+
+O laço enumera cada arquivo e a interface GitHub verifica seu resumo
+na procedência assinada. Como exercício, execute o teste do verificador
+e veja o caso adulterado. Ele deve rejeitar os bytes alterados. SHA é um
+algoritmo de resumo seguro, SBOM é o inventário de componentes e
+CycloneDX é seu formato. Uma declaração assinada prova o vínculo com
+a origem. `--bundle` aponta para a comprovação e `trust` contém o
+repositório, o fluxo e a revisão esperados.
+
+A verificação do pacote confirma que o CycloneDX inclui os nomes e as versões
+de todas as dependências fixadas do Cargo, Go, dos dois projetos NuGet
+e da prova do painel.
