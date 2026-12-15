@@ -105,6 +105,14 @@ test row. Reproduce both checks using the
 The network timings are laboratory measurements. Set the intended network's
 throughput, recovery, identity provider, and CA requirements before acceptance.
 
+## Target-network acceptance
+
+Run the split, full, and signed OIDC lab modes before testing the target topology. Agree on the approved endpoints, synthetic workload, fault window, thresholds, and rollback. Complete the observation matrix with measured probe latency, throughput, roaming and cleanup. The Codex run stopped at the missing WireGuard tools check. The target run is pending.
+
+Read the [acceptance record](../../docs/wireguard-network-acceptance.md). For the exercise, pick the test-service address and the outer UDP endpoint from your approved plan. On a split tunnel, compare the devices printed by `ip -4 route get ADDRESS` with the baseline. The first should use the tunnel and the second the underlay. The command asks the kernel to resolve one IPv4 route. OIDC is OpenID Connect, the identity layer used in the signed-token lab.
+
+The hosted isolated matrix later passed all three modes. Its full-tunnel run measured 37 ms HTTP recovery after roaming and 33.5 Mbit/s TCP in each direction.
+
 ## Dependency and Secret Scanning
 
 A dependency can introduce a vulnerability even when the application code is
@@ -144,3 +152,10 @@ dependencies. A lockfile records resolved versions. In the excerpt,
 `inventories` tracks analyzed targets. `python3` opens Python, `-B` skips
 bytecode files, `-m unittest` runs the test runner, and `discover -s -p`
 selects a starting directory and filename pattern.
+
+The scan on a5733ba blocked two Go advisories and one .NET advisory. Compare the dependency versions below with the original commit. The Go module file selects the network library. The direct NuGet reference sets the cryptography version for both dependency graphs. Run the scan again after restoring both lockfiles. A passing result covers the current advisory database only.
+
+```text
+golang.org/x/net v0.64.0 // indirect
+<PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+```

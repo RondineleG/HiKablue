@@ -144,3 +144,11 @@ runtime credentials, host libraries, or whether vulnerable code is reachable.
 A successful run is limited to supported package formats and the downloaded
 advisory database. If the database is unavailable, verify registry access and
 rerun the job. Keep the release gated while the failure is investigated.
+
+### Advisory remediation example
+
+[Run 49536839252](https://github.com/RondineleG/HiKablue/actions/runs/49536839252)
+blocked CVE-2026-97044 and CVE-2026-97047 in Go and CVE-2026-128145 in
+both NuGet graphs. The repair selects golang.org/x/net v0.64.0 and
+Microsoft.Bcl.Cryptography 10.0.16. Review both lockfile diffs, restore
+with locked mode and require a fresh scan. No exception is needed.

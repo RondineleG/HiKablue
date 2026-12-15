@@ -106,6 +106,14 @@ uma linha de teste. Reproduza os dois testes com o
 As medições são do laboratório. Defina os requisitos de vazão, recuperação,
 provedor de identidade e CA da rede de destino antes do aceite.
 
+## Aceitação na rede de destino
+
+Execute os modos isolados dividido, completo e com OIDC assinado antes de testar a topologia de destino. Combine os destinos aprovados, os dados sintéticos, a janela de falhas, os limites e a reversão. Complete a matriz com as medições de latência, vazão, mobilidade e limpeza. O teste no Codex parou na verificação das ferramentas WireGuard. O teste de destino está pendente.
+
+Leia o [registro de aceitação](../../docs/wireguard-network-acceptance.md). Como exercício, escolha o endereço do serviço e o ponto UDP externo do plano aprovado. Em um túnel dividido, compare as interfaces exibidas por `ip -4 route get ADDRESS` com a referência. A primeira deve usar o túnel e a segunda a rede de base. O comando pede ao núcleo que resolva uma rota IPv4. OIDC é OpenID Connect, a camada de identidade do teste com tokens assinados.
+
+A matriz isolada no executor hospedado passou nos três modos. O túnel completo mediu 37 ms para recuperar HTTP após a mudança de rede e 33,5 Mbit/s de TCP em cada direção.
+
 ## Verificação de dependências e segredos
 
 Uma dependência pode introduzir uma vulnerabilidade mesmo sem mudanças no
@@ -146,3 +154,10 @@ Go e .NET. Um arquivo de bloqueio registra as versões resolvidas.
 `inventories` registra os alvos analisados. `python3` inicia Python,
 `-B` evita arquivos de bytecode, `-m unittest` executa os testes e
 `discover -s -p` escolhe o diretório inicial e o padrão de nomes.
+
+A análise de a5733ba bloqueou dois alertas de Go e um de .NET. Compare as versões abaixo com a revisão original. O arquivo de módulos Go seleciona a biblioteca de rede. A referência direta do NuGet define a versão de criptografia nos dois grafos. Repita a análise após restaurar os dois arquivos de bloqueio. O resultado cobre apenas a base atual de alertas.
+
+```text
+golang.org/x/net v0.64.0 // indirect
+<PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+```

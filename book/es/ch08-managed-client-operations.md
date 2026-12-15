@@ -107,6 +107,14 @@ recuperó una fila de prueba. Repite ambos ejercicios con el
 Las mediciones son del laboratorio. Define los requisitos de caudal,
 recuperación, emisor y CA de la red de destino antes de su aceptación.
 
+## Aceptación en la red de destino
+
+Ejecuta los modos aislados dividido, completo y OIDC firmado antes de probar la topología de destino. Acuerda los destinos autorizados, los datos sintéticos, el período de fallos, los umbrales y la reversión. Completa la matriz con medidas de latencia, caudal, itinerancia y limpieza. La prueba de Codex se detuvo al faltar las herramientas de WireGuard. La prueba de destino está pendiente.
+
+Lee el [registro de aceptación](../../docs/wireguard-network-acceptance.md). Como ejercicio, elige la dirección del servicio y el destino UDP externo del plan autorizado. Con el túnel dividido, compara las interfaces que muestra `ip -4 route get ADDRESS` con la referencia. La primera debe usar el túnel y la segunda la red subyacente. El comando solicita al núcleo que resuelva una ruta IPv4. OIDC es OpenID Connect, la capa de identidad de la prueba con tokens firmados.
+
+La matriz aislada alojada superó luego los tres modos. El túnel completo midió 37 ms de recuperación HTTP tras itinerancia y 33,5 Mbit/s de TCP en cada dirección.
+
 ## Análisis de dependencias y secretos
 
 Una dependencia puede introducir una vulnerabilidad aunque el código de la
@@ -147,3 +155,10 @@ Go y .NET. Un archivo de bloqueo registra las versiones resueltas.
 `inventories` registra los objetivos analizados. `python3` abre Python,
 `-B` omite los archivos de bytecode, `-m unittest` ejecuta las pruebas y
 `discover -s -p` selecciona el directorio inicial y el patrón de nombres.
+
+El análisis de a5733ba bloqueó dos avisos de Go y uno de .NET. Compara las versiones siguientes con el cambio original. El archivo de módulos de Go selecciona la biblioteca de red. La referencia directa de NuGet fija la versión de criptografía para ambos grafos. Repite el análisis tras restaurar los dos archivos de bloqueo. El resultado solo cubre la base de avisos actual.
+
+```text
+golang.org/x/net v0.64.0 // indirect
+<PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+```
