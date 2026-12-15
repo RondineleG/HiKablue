@@ -122,6 +122,16 @@ declaradas no estado registrado do repositório. Ele verifica padrões de
 credenciais nesse mesmo estado. O fluxo executa nas solicitações de mudança,
 nas atualizações de main e semanalmente.
 
+Os testes do painel usam o Playwright no navegador. O gerenciador de pacotes
+npm registra a versão em `tests/dashboard/package-lock.json`. Por padrão,
+o Trivy ignora dependências de desenvolvimento. A opção `--include-dev-deps`
+em [scan.sh](../../tests/security/scan.sh) inclui essas dependências.
+Encontre `test_dashboard_dev_dependency_is_required_and_enforced` nos
+[testes da política](../../tests/security/policy_test.py). Por que o teste
+remove a entrada do painel? A primeira verificação do resultado bloqueia um
+alerta de gravidade alta. A seguinte rejeita um relatório incompleto mesmo
+que os outros quatro inventários estejam limpos.
+
 Leia [a política](../../tests/security/policy.py) nesta ordem.
 
 ```python

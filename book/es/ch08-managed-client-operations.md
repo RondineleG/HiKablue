@@ -123,6 +123,16 @@ NuGet declaradas en el estado confirmado del repositorio. Busca patrones de
 credenciales en ese mismo estado. El flujo se ejecuta en solicitudes de
 cambio, cambios en main y semanalmente.
 
+Las pruebas del panel usan Playwright en el navegador. El gestor de paquetes
+npm registra su versión en `tests/dashboard/package-lock.json`. Trivy omite
+las dependencias de desarrollo de forma predeterminada. La opción
+`--include-dev-deps` de [scan.sh](../../tests/security/scan.sh) las incluye.
+Busca `test_dashboard_dev_dependency_is_required_and_enforced` en las
+[pruebas de la política](../../tests/security/policy_test.py). ¿Por qué se
+elimina la entrada del panel? La primera comprobación del resultado
+bloquea un aviso de gravedad alta. La siguiente rechaza un informe incompleto
+aunque los otros cuatro inventarios estén limpios.
+
 Lee [la política](../../tests/security/policy.py) en este orden.
 
 ```python

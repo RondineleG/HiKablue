@@ -120,6 +120,16 @@ unchanged. Trivy inventories the Cargo, Go, and NuGet dependencies declared by
 the committed source. It checks the same snapshot for credential patterns.
 The workflow runs on pull requests, main pushes, and a weekly schedule.
 
+The dashboard tests use Playwright to control the browser. The npm package manager
+records its version in `tests/dashboard/package-lock.json`. Trivy skips
+development dependencies by default. The `--include-dev-deps` flag in
+[scan.sh](../../tests/security/scan.sh) includes them in the scan.
+Find `test_dashboard_dev_dependency_is_required_and_enforced` in the
+[policy tests](../../tests/security/policy_test.py). Why does it
+remove the dashboard entry? The first assertion on the scan result blocks
+a High advisory. The next check rejects an incomplete report even if all
+four remaining inventories are clean.
+
 Read [the policy](../../tests/security/policy.py) in this order.
 
 ```python
