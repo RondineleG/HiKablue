@@ -7,6 +7,31 @@ namespace VpnControl.Tests;
 public sealed class SystemdCredentialConfigurationTests
 {
     [Fact]
+    public void DisabledHeartbeatAllowsMissingCredentialFile()
+    {
+        var directory = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            Write(directory, "connection-string", "Host=127.0.0.1");
+            Write(directory, "admin-token", "admin");
+            Write(directory, "session-token-secret", new string('s', 32));
+            Write(directory, "server.crt", "certificate");
+            Write(directory, "server.key", "key");
+            Write(directory, "lab-ca.crt", "certificate");
+            var builder = new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string, string?> { ["VpnControl:LegacyHeartbeatEnabled"] = "false" });
+            SystemdCredentialConfiguration.AddCredentials(builder, directory);
+            Assert.Null(builder.Build()["VpnControl:HeartbeatToken"]);
+            Assert.Throws<InvalidOperationException>(() =>
+                SystemdCredentialConfiguration.AddCredentials(new ConfigurationBuilder(), directory));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void AddCredentialsMapsSecretsAndRuntimeCertificatePaths()
     {
         var directory = CreateCredentialDirectory();

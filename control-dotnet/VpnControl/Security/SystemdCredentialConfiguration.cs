@@ -17,7 +17,9 @@ public static class SystemdCredentialConfiguration
 
         var directory = Path.GetFullPath(credentialsDirectory);
         var connectionString = ReadRequiredText(directory, "connection-string");
-        var heartbeatToken = ReadRequiredText(directory, "heartbeat-token");
+        var startup = configuration as IConfiguration ?? configuration.Build();
+        var heartbeatToken = HeartbeatAuth.Enabled(startup)
+            ? ReadRequiredText(directory, "heartbeat-token") : null;
         var adminToken = ReadRequiredText(directory, "admin-token");
         var sessionTokenSecret = ReadRequiredText(directory, "session-token-secret");
         if (Encoding.UTF8.GetByteCount(sessionTokenSecret) < 32)

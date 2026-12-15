@@ -16,6 +16,7 @@
 #   tests/lab/session-e2e.sh --wireguard        IPv4 split tunnel with kernel WireGuard
 #   tests/lab/session-e2e.sh --wireguard-forwarding  WireGuard egress rules and NAT
 #   tests/lab/session-e2e.sh --wireguard-full        WireGuard routing, DNS, IPv6 and recovery
+#   tests/lab/session-e2e.sh --telemetry        metrics and engine recovery over mTLS
 #   tests/lab/session-e2e.sh --wireguard-oidc        signed device login and bearer renewal
 #   tests/lab/session-e2e.sh --drop             gRPC interruption/reconciliation
 #   tests/lab/session-e2e.sh --expire-restart   local expiry across agent restart
@@ -42,9 +43,10 @@ case "${1:-normal}" in
     --wireguard-full) MODE=wireguard; SUPERVISE_A=1; WG_FORWARDING=1; WG_FULL=1 ;;
     --wireguard-oidc) MODE=wireguard; WG_OIDC=1 ;;
     --drop) MODE=drop ;;
+    --telemetry) MODE=telemetry ;;
     --expire-restart) MODE=expire-restart ;;
     --engine-restart|--database-restore) MODE=${1#--}; SUPERVISE_A=1; REKEY_A=1 ;;
-    *) echo "usage: $0 [--two-cli|--wireguard|--wireguard-forwarding|--wireguard-full|--wireguard-oidc|--drop|--expire-restart|--engine-restart|--database-restore]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--two-cli|--wireguard|--wireguard-forwarding|--wireguard-full|--wireguard-oidc|--telemetry|--drop|--expire-restart|--engine-restart|--database-restore]" >&2; exit 2 ;;
 esac
 if [ "$MODE" = wireguard ] && ! command -v wg >/dev/null; then
     echo "wireguard-tools and kernel WireGuard support are required" >&2
@@ -101,7 +103,6 @@ PY
 )
 CTRL_URL="https://127.0.0.1:$CTRL_PORT"
 # Lab-only bearer values are random per run and never enter the database.
-HB_TOKEN=$(openssl rand -hex 16)
 ADMIN_TOKEN=$(openssl rand -hex 16)
 SESSION_TOKEN_SECRET=$(openssl rand -hex 32)
 PGPASSWORD=$(openssl rand -hex 24)
@@ -295,7 +296,7 @@ start_control() {
             Kestrel__Certificates__Default__KeyPath="$RUN_DIR/pki/server/server.key" \
             VpnControl__LabCaPath="$RUN_DIR/pki/ca/ca.crt" \
             VpnControl__ConnectionString="Host=127.0.0.1;Port=$PGPORT;Database=$DB_NAME;Username=$(id -un);Password=$PGPASSWORD" \
-            VpnControl__HeartbeatToken="$HB_TOKEN" \
+            VpnControl__LegacyHeartbeatEnabled=false \
             VpnControl__AdminAuthentication__Mode=Legacy \
             VpnControl__AdminAuthentication__LegacyUntilUtc="$(date -u -d '1 hour' +%FT%TZ)" \
             VpnControl__AdminToken="$ADMIN_TOKEN" \
@@ -391,13 +392,43 @@ TARGET_PORT=$CTRL_PORT
 if [ "$MODE" = wireguard ]; then
     start_proxy 0 "$RUN_DIR/proxy.log"
     TARGET_PORT=$PROXY_PORT
-elif [ "$MODE" != normal ] && [ "$MODE" != two-cli ]; then
+elif [ "$MODE" != normal ] && [ "$MODE" != two-cli ] && [ "$MODE" != telemetry ]; then
     start_proxy 900 "$RUN_DIR/proxy.log"
     TARGET_PORT=$PROXY_PORT
 fi
 start_agent "$TARGET_PORT" "$AGENT_LOG"
 wait_for 15 node_registered \
     || { tail -80 "$AGENT_LOG" >&2; tail -40 "$CTRL_LOG" >&2; fail "agent never registered"; }
+
+if [ "$MODE" = telemetry ]; then
+    node_matches() {
+        api "$CTRL_URL/v1/nodes" -H "X-Admin-Token: $ADMIN_TOKEN" |
+            jq -e --arg predicate "$1" '
+                .data[] | select(.nodeId == "exit-node") |
+                if $predicate == "five" then .engineHealthy and .metrics.rx_bytes == 5
+                elif $predicate == "unhealthy" then .engineHealthy == false
+                else .engineHealthy and .metrics.rx_bytes == 0 end'
+    }
+    test "$(curl --cacert "$RUN_DIR/pki/ca/ca.crt" -s -o /dev/null -w '%{http_code}' \
+        -X POST "$CTRL_URL/internal/heartbeats")" = 404 || fail "legacy heartbeat route still exists"
+    lab_as_root ip netns exec "$NS_A" python3 -c \
+        'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.sendto(b"12345",("192.168.50.1",51820))'
+    wait_for 15 node_matches five || fail "gRPC telemetry did not report five incoming bytes"
+    stop_exit_engine
+    wait_for 15 node_matches unhealthy || fail "gRPC telemetry did not report the engine outage"
+    stop_agent
+    start_exit_engine "$RUN_DIR/server-recovery.log"
+    start_agent "$TARGET_PORT" "$RUN_DIR/agent-engine-recovery.log"
+    wait_for 15 node_matches reset || fail "gRPC telemetry did not recover after the engine restart"
+    stop_agent
+    start_agent "$TARGET_PORT" "$RUN_DIR/agent-reconnect.log"
+    wait_for 15 node_matches reset || fail "gRPC telemetry did not reset after reconnect"
+    lab_as_root ip netns exec "$NS_A" python3 -c \
+        'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.sendto(b"67890",("192.168.50.1",51820))'
+    wait_for 15 node_matches five || fail "gRPC telemetry did not report fresh metrics after reconnect"
+    echo "PASS: mTLS telemetry, engine outage and recovery, and disabled HTTP heartbeat"
+    exit 0
+fi
 
 create_session() {
     local subject=$1 out=$2 ttl=$3

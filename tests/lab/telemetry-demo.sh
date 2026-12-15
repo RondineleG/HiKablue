@@ -17,6 +17,8 @@
 # heartbeat POST here is the demo's integration step, not agent behaviour.
 # The real push channel is the gRPC NodeChannel of a later milestone.
 #
+# Historical HTTP rollback fixture. Current telemetry acceptance runs
+# tests/lab/session-e2e.sh --telemetry.
 # Usage: tests/lab/telemetry-demo.sh
 set -euo pipefail
 

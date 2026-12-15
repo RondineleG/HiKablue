@@ -336,3 +336,38 @@ del latido.
 
 El ejercicio de alertas también comprueba que los avisos de recolección,
 base de datos y nodos se resuelvan cuando se recupera la señal correspondiente.
+
+## Migración de latidos a NodeChannel
+
+El ejercicio actual usa el mismo NodeChannel autenticado que un agente
+desplegado. El [manual](../../docs/heartbeat-migration.md) identifica la
+prueba HTTP histórica y los pasos de migración y reversión.
+
+```csharp
+        if (!HeartbeatAuth.Enabled(app.Configuration))
+        {
+            return Task.CompletedTask;
+        }
+```
+
+La primera línea lee la configuración explícita. El retorno termina el
+registro del punto de entrada antes de agregar la ruta. Como ejercicio,
+ejecuta la prueba de contrato HTTP y compara el 404 de la ruta anterior con
+el 200 del punto de vida. HTTP 404 indica que el recurso no existe. mTLS es
+seguridad de transporte mutua, NodeChannel es el flujo gRPC autenticado y
+`app.Configuration` contiene la configuración.
+
+El laboratorio alojado de NodeChannel comprueba la telemetría, la
+recuperación tras una interrupción del flujo y la caducidad local de sesiones
+al reiniciar el agente.
+
+Desde la raíz del repositorio, ejecuta las [pruebas del contrato HTTP](../../control-dotnet/VpnControl.Tests/HttpContractTests.cs).
+El ejecutor de pruebas de .NET usa `--filter` para seleccionar las pruebas
+cuyo nombre completo contiene `HttpContractTests`. Compara la falta de token
+(401) con la ruta desactivada (404). Solo el primer caso llega a verificar el
+token. Desactivar la ruta no elimina el requisito de la credencial en la
+unidad de systemd.
+
+```bash
+dotnet test control-dotnet/VpnControl.Tests --filter HttpContractTests
+```

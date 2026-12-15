@@ -82,9 +82,13 @@ nodes. See the [Debian settings](../deploy/debian/README.md#operations-dashboard
 **Security:** the heartbeat endpoint is **lab-only** and answers only to a
 **shared secret**: every request must carry `X-Heartbeat-Token`, configured
 via `VpnControl:HeartbeatToken` (or the `VpnControl__HeartbeatToken`
-environment variable). The service **refuses to start without a token** and
-rejects a missing or wrong token with HTTP 401. It must never face a
-network: the service checks its URLs at startup and **refuses to start on a
+environment variable). With the route enabled (the default), startup requires
+the token and requests with missing or incorrect tokens receive HTTP 401.
+With `VpnControl__LegacyHeartbeatEnabled=false`, the service skips the
+legacy credential and omits the route. Requests to it return HTTP 404.
+Follow the [migration and rollback procedure](../docs/heartbeat-migration.md)
+before changing systemd credentials. In both modes the service checks its
+URLs at startup and **refuses to start on a
 non-loopback bind** (wildcard, LAN, `0.0.0.0`), whatever the configuration
 source (`urls`, `ASPNETCORE_URLS`, appsettings).
 
@@ -126,7 +130,10 @@ Proteções ativas no Marco 1 (laboratório isolado):
 
 - `/internal/heartbeats` exige o segredo compartilhado `X-Heartbeat-Token`
   (config `VpnControl:HeartbeatToken` / env `VpnControl__HeartbeatToken`);
-  sem token configurado o serviço recusa subir. Respostas inválidas: 401.
+  por padrão, a rota está ativa e o serviço exige o token para iniciar.
+  Uma requisição sem o token correto recebe HTTP 401. Com
+  `VpnControl__LegacyHeartbeatEnabled=false`, a rota fica ausente (HTTP 404)
+  e a aplicação dispensa essa credencial. O vínculo local continua obrigatório.
 - O payload do heartbeat é limitado — `node_id` ≤ 128 caracteres, ≤ 64
   chaves de métrica com ≤ 64 caracteres cada; violações respondem 422.
 - O registro em memória é limitado a 1024 nós (`maxNodes`) — um `nodeId`

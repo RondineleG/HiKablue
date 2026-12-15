@@ -329,3 +329,37 @@ instantânea pode subir ou cair. `cutoff` é o limite de validade do heartbeat.
 
 O exercício de alertas também verifica se os alertas de coleta, banco de
 dados e nós são encerrados após a recuperação do sinal correspondente.
+
+## Migração de heartbeats para NodeChannel
+
+O exercício atual usa o mesmo NodeChannel autenticado que um agente
+implantado. O [manual](../../docs/heartbeat-migration.md) identifica o caso
+HTTP histórico e descreve migração e reversão.
+
+```csharp
+        if (!HeartbeatAuth.Enabled(app.Configuration))
+        {
+            return Task.CompletedTask;
+        }
+```
+
+A primeira linha lê a configuração explícita. O retorno encerra o registro
+do ponto de entrada antes de adicionar a rota. Como exercício, execute
+o teste de contrato HTTP e compare o 404 da rota antiga com o 200 do
+ponto de verificação de vida. HTTP 404 indica recurso inexistente. mTLS é
+segurança mútua de transporte, NodeChannel é o fluxo gRPC autenticado e
+`app.Configuration` contém a configuração.
+
+O laboratório hospedado de NodeChannel verifica a telemetria, a recuperação
+após a interrupção do fluxo e a expiração local das sessões durante o reinício
+do agente.
+
+Na raiz do repositório, execute os [testes do contrato HTTP](../../control-dotnet/VpnControl.Tests/HttpContractTests.cs).
+O executor de testes do .NET usa `--filter` para selecionar os testes cujo
+nome completo contém `HttpContractTests`. Compare a falta de token (401)
+com a rota desativada (404). Só o primeiro caso chega à verificação do token.
+Desativar a rota não remove a exigência da credencial na unidade do systemd.
+
+```bash
+dotnet test control-dotnet/VpnControl.Tests --filter HttpContractTests
+```

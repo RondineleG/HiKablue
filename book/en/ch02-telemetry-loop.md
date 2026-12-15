@@ -317,3 +317,36 @@ or decrease. `cutoff` is the oldest heartbeat timestamp still considered recent.
 
 The alert-rule exercise also checks that scrape, database and node alerts
 clear after the corresponding signal recovers.
+
+## NodeChannel heartbeat migration
+
+The current telemetry exercise uses the same authenticated NodeChannel
+as a deployed agent. The [migration runbook](../../docs/heartbeat-migration.md)
+records the HTTP fixture and the supported migration and rollback steps.
+
+```csharp
+        if (!HeartbeatAuth.Enabled(app.Configuration))
+        {
+            return Task.CompletedTask;
+        }
+```
+
+The first line reads the explicit legacy setting. The return finishes
+endpoint registration before the route is added. As an exercise, run the
+disabled heartbeat HTTP contract test and compare the 404 from the
+old route with the 200 from liveness. HTTP 404 means the resource is absent.
+mTLS is mutual Transport Layer Security. NodeChannel is the authenticated
+gRPC stream, and `app.Configuration` holds the deployment settings.
+
+The hosted NodeChannel lab exercises telemetry, recovery after stream
+interruption, and local session expiry across an agent restart.
+
+From the repository root, run the [HTTP contract tests](../../control-dotnet/VpnControl.Tests/HttpContractTests.cs).
+The .NET test runner uses `--filter` to select tests whose full name contains
+`HttpContractTests`. Compare the missing-token case (401) with the disabled
+route (404). Only the first reaches the token check. Disabling the route
+does not remove the systemd credential requirement from the service unit.
+
+```bash
+dotnet test control-dotnet/VpnControl.Tests --filter HttpContractTests
+```
