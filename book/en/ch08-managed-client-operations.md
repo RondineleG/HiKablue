@@ -200,3 +200,18 @@ a backup restore? Look for `backup_audit_state` in the
 record, session, lease and command state for comparison. The replica test
 checks a different event, the first successful write after promotion.
 Neither time measures the application switching to a streaming replica.
+
+### Verify protection before signing
+
+Read the [release check](../../tests/security/main_rule.py).
+
+```python
+                    and check.get("context") == "Dependency and secret scan"
+                    and check.get("integration_id") == 15368):
+```
+
+The first line matches the check name. The second identifies GitHub Actions
+as its source. Run `python3 tests/security/main_rule.py` with the GitHub
+command-line client signed in. Why could it fail after a successful scan?
+The [runbook](../../docs/ci-runbook.md#required-check-for-release-candidates)
+explains how to check whether the rule actually requires that scan on main.

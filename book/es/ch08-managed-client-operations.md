@@ -205,3 +205,18 @@ el registro de auditoría, la sesión, la concesión de dirección y el estado
 del comando para compararlos. La prueba de réplica mide la primera escritura
 tras la promoción. Ningún tiempo mide el cambio de la aplicación a una
 réplica con replicación continua.
+
+### Verificar la protección antes de firmar
+
+Lee la [comprobación](../../tests/security/main_rule.py).
+
+```python
+                    and check.get("context") == "Dependency and secret scan"
+                    and check.get("integration_id") == 15368):
+```
+
+La primera línea compara el nombre del control. La segunda identifica a
+GitHub Actions como origen. Ejecuta `python3 tests/security/main_rule.py`
+con el cliente de GitHub autenticado. ¿Por qué puede fallar si el análisis
+pasó? El [manual](../../docs/ci-runbook.md#required-check-for-release-candidates)
+explica cómo comprobar si la regla exige ese análisis en main.
