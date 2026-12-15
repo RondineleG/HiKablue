@@ -35,7 +35,7 @@ Tunneled traffic flows client → engine (UDP in the lab) — the agent stays on
 |---|---|---|
 | `engine-rust/` | IPv4 TUN ↔ UDP, `GetMetrics`, multi-peer ChaCha20-Poly1305, peer lifecycle and client supervision | Lab dataplane and same-session recovery validated |
 | `agent-go/` | Metrics fetcher, `vpn-agent -serve`, mTLS node channel, snapshot reconciliation and local lease expiry | Lab provisioning, revocation and recovery validated |
-| `control-dotnet/` | PostgreSQL/EF Core, IPAM, session API, SPIFFE mTLS, outbox and lease reaper. The loopback-only telemetry demo still uses HTTP heartbeats. | Lab session lifecycle and database recovery validated |
+| `control-dotnet/` | PostgreSQL/EF Core, IPAM, session API, SPIFFE mTLS, outbox and lease reaper. The telemetry lab uses the authenticated NodeChannel. The [legacy HTTP fixture](docs/heartbeat-migration.md) remains available for rollback testing. | Lab session lifecycle and database recovery validated |
 | `proto/` | gRPC `NodeChannel` definitions and generated Go/C# bindings | Delivered in M3 |
 
 The custom UDP transport exists **only for isolated lab exercises** with test traffic. The roadmap specifies a WireGuard backend before real traffic is carried.

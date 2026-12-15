@@ -353,3 +353,13 @@ segurança mútua de transporte, NodeChannel é o fluxo gRPC autenticado e
 O laboratório hospedado de NodeChannel verifica a telemetria, a recuperação
 após a interrupção do fluxo e a expiração local das sessões durante o reinício
 do agente.
+
+Na raiz do repositório, execute os [testes do contrato HTTP](../../control-dotnet/VpnControl.Tests/HttpContractTests.cs).
+O executor de testes do .NET usa `--filter` para selecionar os testes cujo
+nome completo contém `HttpContractTests`. Compare a falta de token (401)
+com a rota desativada (404). Só o primeiro caso chega à verificação do token.
+Desativar a rota não remove a exigência da credencial na unidade do systemd.
+
+```bash
+dotnet test control-dotnet/VpnControl.Tests --filter HttpContractTests
+```

@@ -83,9 +83,15 @@ files do not already exist. They contain non-secret settings only. Issue
 certificates and create the source credential directories out of band; each
 directory must be mode `0700`, and each credential file mode `0600`.
 
-The control source directory must contain exactly the required inputs:
+By default, the control source directory requires these inputs:
 `connection-string`, `heartbeat-token`, `admin-token`,
 `session-token-secret`, `server.crt`, `server.key`, and `lab-ca.crt`.
+To omit `heartbeat-token`, first verify authenticated NodeChannel telemetry
+and follow the [staged migration](../../docs/heartbeat-migration.md).
+The application flag alone does not change the credentials that systemd
+loads before startup. Preserve the other credentials when applying the
+drop-in and keep the previous version available for rollback.
+
 The node source directory contains `lab-ca.crt`, `node.crt`, and `node.key`.
 The installer never creates these values. The control token secret must be
 at least 32 bytes.

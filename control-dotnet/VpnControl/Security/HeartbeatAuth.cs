@@ -4,11 +4,9 @@ using System.Text;
 namespace VpnControl.Security;
 
 /// <summary>
-/// Shared-secret check for the temporary HTTP heartbeat endpoint: the
-/// service refuses to start without a configured token, and every POST
-/// /internal/heartbeats must echo it in the X-Heartbeat-Token header.
-/// It is a stand-in until the gRPC NodeChannel (mTLS) replaces HTTP —
-/// deliberately a shared secret, not per-node identity.
+/// When the legacy HTTP heartbeat route is enabled, startup requires a
+/// shared token and each POST must supply it in X-Heartbeat-Token.
+/// Disabling this route leaves NodeChannel certificate authentication intact.
 /// </summary>
 public static class HeartbeatAuth
 {

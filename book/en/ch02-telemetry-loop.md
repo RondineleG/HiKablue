@@ -340,3 +340,13 @@ gRPC stream, and `app.Configuration` holds the deployment settings.
 
 The hosted NodeChannel lab exercises telemetry, recovery after stream
 interruption, and local session expiry across an agent restart.
+
+From the repository root, run the [HTTP contract tests](../../control-dotnet/VpnControl.Tests/HttpContractTests.cs).
+The .NET test runner uses `--filter` to select tests whose full name contains
+`HttpContractTests`. Compare the missing-token case (401) with the disabled
+route (404). Only the first reaches the token check. Disabling the route
+does not remove the systemd credential requirement from the service unit.
+
+```bash
+dotnet test control-dotnet/VpnControl.Tests --filter HttpContractTests
+```
