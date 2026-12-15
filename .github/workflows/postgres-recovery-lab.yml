@@ -60,3 +60,5 @@ jobs:
           bash tests/lab/session-e2e.sh --database-restore | tee "$RUNNER_TEMP/postgres-recovery.log"
           observation=$(grep '^APPLICATION RESTORE LAB:' "$RUNNER_TEMP/postgres-recovery.log")
           echo "::notice title=Application restore measurement::$observation"
+      - name: Promote the streaming standby and verify the running client
+        run: bash tests/lab/session-e2e.sh --database-failover

@@ -363,3 +363,17 @@ Desativar a rota não remove a exigência da credencial na unidade do systemd.
 ```bash
 dotnet test control-dotnet/VpnControl.Tests --filter HttpContractTests
 ```
+
+### Observar uma interrupção real
+Execute `bash tests/lab/session-e2e.sh --monitoring` no
+[ambiente isolado](../../deploy/monitoring/README.md#live-recovery-lab).
+Leia [o teste](../../tests/lab/monitoring.sh).
+
+```bash
+    wait_for 60 monitor_sample hikablue_database_up 0 || fail "database failure not visible"
+```
+
+O laço faz até 60 tentativas. A função consulta a fonte de dados do painel
+e espera um zero na saúde do banco. Por que exigir uma amostra? A ausência
+de dados pode indicar falha no exportador. Verifique se o alerta de coleta
+permanece inativo enquanto o alerta do banco dispara.

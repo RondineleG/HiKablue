@@ -653,3 +653,18 @@ segurança mútua de transporte, NodeChannel é o fluxo gRPC autenticado e
 A configuração complementar do systemd redefine a lista de credenciais
 criptografadas. Preserve a origem e o nome das demais credenciais antes de
 reiniciar a unidade.
+
+### Ensaiar a transição das credenciais
+No [teste Debian](../../tests/deploy/systemd-upgrade.test.sh),
+compare a atualização com a reversão.
+
+```bash
+        [ "$heartbeat_status" = 404 ]
+```
+
+Esta comparação verifica que a rota antiga está ausente na atualização.
+Após a reversão, uma requisição sem autenticação deve receber 401. Por que
+esperar também o registro do nó? A ausência da rota não prova que o agente
+continua enviando informações pelo canal autenticado. Use o
+[procedimento](../../docs/heartbeat-migration.md#debian-candidate-rehearsal)
+apenas em uma máquina virtual (VM) descartável.

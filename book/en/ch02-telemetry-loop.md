@@ -350,3 +350,17 @@ does not remove the systemd credential requirement from the service unit.
 ```bash
 dotnet test control-dotnet/VpnControl.Tests --filter HttpContractTests
 ```
+
+### Watch a real outage
+Run `bash tests/lab/session-e2e.sh --monitoring` on the
+[isolated runner](../../deploy/monitoring/README.md#live-recovery-lab).
+Read [the check](../../tests/lab/monitoring.sh).
+
+```bash
+    wait_for 60 monitor_sample hikablue_database_up 0 || fail "database failure not visible"
+```
+
+The loop tries up to 60 times. The helper queries the dashboard data
+source for a zero database health sample. Why require a sample? An absent
+series could mean the exporter itself failed. Find the independent scrape
+alert and verify that it stays inactive while the database alert fires.

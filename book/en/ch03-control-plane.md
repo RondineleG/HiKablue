@@ -639,3 +639,18 @@ gRPC stream, and `app.Configuration` holds the deployment settings.
 
 The systemd drop-in resets its encrypted credential list. Preserve the
 source and name of every unrelated credential before restarting the unit.
+
+### Rehearse the credential transition
+In the [Debian test](../../tests/deploy/systemd-upgrade.test.sh),
+compare the upgrade with the rollback.
+
+```bash
+        [ "$heartbeat_status" = 404 ]
+```
+
+This shell assertion checks that the old route is absent during upgrade.
+After rollback, an unauthenticated request must return 401. Why also wait
+for node registration? An absent route alone cannot prove that the agent
+still reports over the authenticated channel. Use the
+[VM procedure](../../docs/heartbeat-migration.md#debian-candidate-rehearsal)
+only on a disposable virtual machine (VM).

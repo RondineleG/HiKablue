@@ -156,3 +156,22 @@ blocked CVE-2026-97044 and CVE-2026-97047 in Go and CVE-2026-128145 in
 both NuGet graphs. The repair selects golang.org/x/net v0.64.0 and
 Microsoft.Bcl.Cryptography 10.0.16. Review both lockfile diffs, restore
 with locked mode and require a fresh scan. No exception is needed.
+
+### Required check for release candidates
+
+An administrator can import [the branch ruleset](main-security.ruleset.json)
+under Settings → Rules → Rulesets. If a rule already exists, inspect the
+effective settings before making changes. Preserve all other restrictions.
+Require the exact check name from GitHub Actions on the main branch.
+
+Run `python3 tests/security/main_rule.py` from the repository root with
+an authenticated GitHub CLI. It reads the effective rules for main.
+The release workflow repeats this check before signing. An inaccessible
+API, malformed response or missing check stops signing. A green scan on
+one commit alone cannot establish enforcement. The check does not certify
+review independence or the absence of ruleset bypass permissions.
+
+Have an independent maintainer inspect the pinned scanner, snapshot script,
+advisory policy, exception list and workflow permissions. Record approval
+on the reviewed PR revision. Retain the Actions run links and recheck
+after policy changes.

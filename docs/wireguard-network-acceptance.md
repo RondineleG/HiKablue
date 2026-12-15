@@ -69,3 +69,16 @@ peer isolation, MTU/MSS behavior, revocation, and cleanup. It measured
 37 ms to restore HTTP after roaming and TCP receiver rates of 33.5 Mbit/s
 in each direction. The figures are lab measurements. Target host details,
 network scope, thresholds and soak remain pending.
+
+### Bounded sample window in network namespaces
+
+In the isolated split and full scenarios, each of the two network namespaces
+runs [the sampler](../tests/lab/http-samples.py) against the synthetic
+service at 10.80.1.100. Each client makes 30 fresh HTTP requests with
+one second between attempts. The check fails on any timeout, unexpected
+status or incorrect body. Latencies include connection establishment
+and use only successful samples. The 95th percentile uses nearest rank.
+The outage estimate starts at the first failed attempt and ends at the
+next success or the last observation. Shorter interruptions may occur
+between probes. This brief exercise provides a repeatable baseline.
+The external network matrix and its longer agreed soak remain separate.

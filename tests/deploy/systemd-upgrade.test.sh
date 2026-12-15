@@ -108,6 +108,9 @@ bash "$repo_root/deploy/debian/install.sh" --release "$first"
 printf 'ENGINE_BIND=192.168.57.1:51820\n' >> /etc/hikablue/engine.env
 printf 'NODE_ID=exit-node\n' >> /etc/hikablue/agent.env
 printf 'Logging__LogLevel__Microsoft=Warning\n' >> /etc/hikablue/control.env
+# Temporary lab-only admin access for the authenticated registration probe.
+printf 'VpnControl__AdminAuthentication__Mode=Legacy\nVpnControl__AdminAuthentication__LegacyUntilUtc=%s\n' \
+    "$(date -u -d '1 hour' +%FT%TZ)" >> /etc/hikablue/control.env
 bash "$repo_root/tests/lab/gen-lab-pki.sh" init "$work/pki"
 if [ "$managed" -eq 1 ]; then
     mkdir -p "$work/pki/nodes/exit-node" "$work/pki/server"
@@ -379,6 +382,18 @@ verify_release() {
     systemctl start "${units[@]}"
     wait_for api "$url/health/ready"
     wait_for registered
+    local heartbeat_status
+    heartbeat_status=$(curl --noproxy '*' --cacert "$work/pki/ca/ca.crt" --max-time 15 -sS \
+        -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+        --data '{"nodeId":"lab-probe","engineHealthy":true}' "$url/internal/heartbeats")
+    if [ "$action" = upgrade ]; then
+        [ "$heartbeat_status" = 404 ]
+        [ ! -e /etc/hikablue/credentials/control/current/heartbeat-token ]
+    else
+        [ "$heartbeat_status" = 401 ]
+        [ -s /etc/hikablue/credentials/control/current/heartbeat-token ]
+    fi
+    echo "$action: legacy heartbeat returned $heartbeat_status, mTLS node registered"
     for unit in "${units[@]}"; do systemctl is-active --quiet "$unit"; done
     if [ "$wireguard" -eq 1 ]; then
         transport=(--wireguard-route 10.80.1.1/32)
@@ -427,7 +442,19 @@ verify_release() {
 verify_release "$v1" install
 bash "$repo_root/deploy/debian/install.sh" --release "$second"
 [ "$(readlink /opt/hikablue/previous)" = "releases/$v1" ]
+# Exercise the migration only after authenticated telemetry works on v1.
+drop_dir=/etc/systemd/system/hikablue-control.service.d
+mkdir "$drop_dir"
+install -m 0644 "$repo_root/deploy/debian/systemd/examples/disable-legacy-heartbeat.conf" "$drop_dir/migration.conf"
+printf 'VpnControl__LegacyHeartbeatEnabled=false\n' >> /etc/hikablue/control.env
+bash "$repo_root/deploy/debian/provision-credentials.sh" --role control --source-dir "$work/control" --without-legacy-heartbeat
+systemctl daemon-reload
 verify_release "$v2" upgrade
+bash "$repo_root/deploy/debian/provision-credentials.sh" --role control --rollback
+rm "$drop_dir/migration.conf"
+rmdir "$drop_dir"
+sed -i '/^VpnControl__LegacyHeartbeatEnabled=false$/d' /etc/hikablue/control.env
+systemctl daemon-reload
 bash "$repo_root/deploy/debian/rollback.sh"
 [ "$(readlink /opt/hikablue/previous)" = "releases/$v2" ]
 verify_release "$v1" rollback

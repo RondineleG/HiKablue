@@ -67,12 +67,14 @@ recovery. [Debian runbook](deploy/debian/README.md#wireguard-systemd-profile) ·
 
 | Area | What the repository verifies | Next deployment check |
 |---|---|---|
-| [Database recovery](docs/postgres-failover.md) · [#46](https://github.com/RondineleG/HiKablue/pull/46) | The replica lab times a committed write after promotion. A separate restore lab checks HTTP recovery, audit and lease state. | Measure application recovery and data loss during a switch to a streaming standby. |
-| [Network acceptance](docs/wireguard-network-acceptance.md) · [#45](https://github.com/RondineleG/HiKablue/pull/45) | Isolated split, full and signed renewal baselines | Agree on thresholds and record results on authorized target networks. |
-| [Telemetry migration](docs/heartbeat-migration.md) · [#50](https://github.com/RondineleG/HiKablue/pull/50) | Authenticated NodeChannel recovery and optional HTTP disablement | Verify systemd credentials and observe legacy callers before removing the route. |
-| [Monitoring](deploy/monitoring/README.md) · [#51](https://github.com/RondineleG/HiKablue/pull/51) | Metrics, alert fixtures and dashboard provisioning | Observe a fault and recovery across the live monitoring stack. |
-| [Security checks](docs/ci-runbook.md#dependency-and-secret-scanning) · [#44](https://github.com/RondineleG/HiKablue/pull/44) | Dependency and secret scans | Verify the required check in the main branch rules. |
+| [Database recovery](docs/postgres-failover.md) · [#46](https://github.com/RondineleG/HiKablue/pull/46) | The streaming lab times the first commit and checks client HTTP recovery, audit and lease state after promotion. | Measure recovery and data loss with deployment-specific fencing and replica lag. |
+| [Network acceptance](docs/wireguard-network-acceptance.md) · [#45](https://github.com/RondineleG/HiKablue/pull/45) | Isolated split and full profiles with two-client HTTP sampling, roaming and signed renewal checks | Agree on thresholds and record results on authorized target networks. |
+| [Telemetry migration](docs/heartbeat-migration.md) · [#50](https://github.com/RondineleG/HiKablue/pull/50) | NodeChannel recovery and reversible HTTP disablement with versioned systemd credentials | Observe legacy callers and obtain owner approval before removing the route. |
+| [Monitoring](deploy/monitoring/README.md) · [#51](https://github.com/RondineleG/HiKablue/pull/51) | Live Grafana queries and three Prometheus alerts firing and clearing in the lab | Confirm notification delivery to the deployment on-call team. |
+| [Security checks](docs/ci-runbook.md#dependency-and-secret-scanning) · [#44](https://github.com/RondineleG/HiKablue/pull/44) | Dependency and secret scans plus a pre-signing ruleset check | Activate and verify the required check on main and obtain independent review. |
 | [Debian release](docs/release-security.md) · [#52](https://github.com/RondineleG/HiKablue/pull/52) | Unsigned candidate, dependency inventory, installation and rollback | Verify a signed candidate from main and its upgrade under systemd. |
+
+See the [MVP candidate lab results](docs/release-security.md#mvp-candidate-lab-results) for the tested revisions and remaining release steps.
 
 ## Validate locally
 

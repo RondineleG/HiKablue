@@ -53,3 +53,16 @@ the enable setting, and reloads and restarts the unit. Verify HTTP
 authentication and gRPC readiness after rollback. Leave the retained
 endpoint, credential provisioning path, and historical fixtures in
 place until maintenance owners approve removal in a subsequent change.
+
+## Debian candidate rehearsal
+
+Run the [systemd upgrade test](../tests/deploy/systemd-upgrade.test.sh)
+in a new disconnected Debian VM using the [deployment procedure](../deploy/debian/README.md#verify-an-upgrade-and-rollback-under-systemd).
+It uses a random lab administrator credential with a one-hour cutoff.
+Installation requires an unauthenticated heartbeat to return 401. During
+upgrade the test stages the reduced credential set and drop-in and requires
+404 with the token file absent. Rollback reactivates the original encrypted
+version and requires 401 again. Every phase checks authenticated node
+registration, a client HTTP response and revocation. This exercise does
+not establish a zero-caller window in a deployment. Leave the compatibility
+route available until the owners approve retirement.

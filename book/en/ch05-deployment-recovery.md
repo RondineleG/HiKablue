@@ -749,3 +749,17 @@ stored proof. `trust` carries the expected repository, workflow and revision.
 
 The package gate checks that CycloneDX contains every locked dependency name
 and version from Cargo, Go, both NuGet projects and the dashboard test fixture.
+
+### Test a streaming handoff
+Read the [promotion helper](../../tests/lab/application-failover.sh).
+
+```bash
+    lsn=$(psql_lab 'SELECT pg_current_wal_flush_lsn()')
+```
+
+The shell stores the position of the flushed write-ahead log (WAL) in
+`lsn`, a log sequence number. The standby must replay that position before
+the test stops the primary. Run `bash tests/lab/session-e2e.sh --database-failover`
+on the isolated runner. Compare the two timers. A committed database write
+precedes verification of the client's HTTP response. Check the [runbook](../../docs/postgres-failover.md#streaming-application-handoff)
+for the audit and lease checks.

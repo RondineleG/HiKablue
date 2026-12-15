@@ -62,3 +62,21 @@ and dashboard panel shows the intended state before restoring both.
 Record the node and database recovery times independently. To roll back,
 disable the endpoint and remove the scrape job, rules, and dashboard
 provisioning. Keep normal service and backup checks active.
+
+## Live recovery lab
+
+On a dedicated, disposable Linux runner with native Docker and the
+[session lab prerequisites](../../tests/lab/session-e2e.md), run
+`bash tests/lab/session-e2e.sh --monitoring`. The pinned containers share
+the runner network to reach the loopback-only HTTPS listener. They listen
+only on random loopback ports. Each reads a separate directory, including
+a disposable credential. No dashboard or database ports are published.
+
+The test provisions nine panels, queries Prometheus through the Grafana
+data source and stops the lab agent and database. The database and healthy
+node samples must fall to zero. Three alerts must fire while the scrape
+remains healthy. Restarting PostgreSQL and then the agent must restore each
+sample to one and clear the alerts. Times include scrape latency. Keep the
+production rule durations intact. If a query fails, check the TLS chain,
+the dedicated token file and the data source UID. The exit trap removes
+only containers created by this run.

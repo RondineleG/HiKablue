@@ -769,3 +769,18 @@ guardada y `trust` contiene repositorio, flujo y revisión esperados.
 El control de empaquetado comprueba que CycloneDX incluya los nombres y las
 versiones de todas las dependencias fijadas de Cargo, Go, ambos proyectos NuGet
 y la prueba del panel.
+
+### Probar la promoción con replicación continua
+Lee la [función de promoción](../../tests/lab/application-failover.sh).
+
+```bash
+    lsn=$(psql_lab 'SELECT pg_current_wal_flush_lsn()')
+```
+
+El intérprete guarda la posición persistida del registro de escritura
+anticipada (WAL) en `lsn`, un número de secuencia. La réplica debe reproducir
+esa posición antes de detener el primario. Ejecuta
+`bash tests/lab/session-e2e.sh --database-failover` en el entorno aislado.
+Compara los tiempos. La escritura confirmada precede a la comprobación HTTP
+del cliente. El [manual](../../docs/postgres-failover.md#streaming-application-handoff)
+detalla la auditoría y la concesión de dirección.

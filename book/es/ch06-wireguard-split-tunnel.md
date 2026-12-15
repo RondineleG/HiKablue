@@ -137,3 +137,17 @@ Ejecuta los modos aislados dividido, completo y OIDC firmado antes de probar la 
 Lee el [registro de aceptación](../../docs/wireguard-network-acceptance.md). Como ejercicio, elige la dirección del servicio y el destino UDP externo del plan autorizado. Con el túnel dividido, compara las interfaces que muestra `ip -4 route get ADDRESS` con la referencia. La primera debe usar el túnel y la segunda la red subyacente. El comando solicita al núcleo que resuelva una ruta IPv4. OIDC es OpenID Connect, la capa de identidad de la prueba con tokens firmados.
 
 La matriz aislada alojada superó luego los tres modos. El túnel completo midió 37 ms de recuperación HTTP tras itinerancia y 33,5 Mbit/s de TCP en cada dirección.
+
+### Comprobar ambos clientes
+Lee el [muestreo HTTP](../../tests/lab/http-samples.py).
+
+```python
+        p95 = samples[ceil(0.95 * len(samples)) - 1]
+```
+
+La lista ordenada contiene las respuestas correctas. La función de techo
+redondea hacia arriba y restar uno ajusta el índice que empieza en cero.
+Con 30 respuestas correctas, ¿cuál da el percentil 95 (p95)? Comprueba que
+es la número 29. Compara ambos clientes en el
+[laboratorio aislado](../../docs/wireguard-network-acceptance.md#bounded-sample-window-in-network-namespaces).
+Un solo fallo invalida la prueba.

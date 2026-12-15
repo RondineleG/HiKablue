@@ -205,3 +205,27 @@ el registro de auditoría, la sesión, la concesión de dirección y el estado
 del comando para compararlos. La prueba de réplica mide la primera escritura
 tras la promoción. Ningún tiempo mide el cambio de la aplicación a una
 réplica con replicación continua.
+
+### Verificar la protección antes de firmar
+
+Lee la [comprobación](../../tests/security/main_rule.py).
+
+```python
+                    and check.get("context") == "Dependency and secret scan"
+                    and check.get("integration_id") == 15368):
+```
+
+La primera línea compara el nombre del control. La segunda identifica a
+GitHub Actions como origen. Ejecuta `python3 tests/security/main_rule.py`
+con el cliente de GitHub autenticado. ¿Por qué puede fallar si el análisis
+pasó? El [manual](../../docs/ci-runbook.md#required-check-for-release-candidates)
+explica cómo comprobar si la regla exige ese análisis en main.
+
+### Ejercicio de revisión · Candidato del MVP
+
+Lee los [resultados del laboratorio](../../docs/release-security.md#mvp-candidate-lab-results)
+de `64f8ef7`. ¿Por qué la ruta antigua respondió `401`, luego `404` y
+finalmente `401`? Sin un token válido la ruta activa rechaza la solicitud.
+La actualización desactivó la ruta y la reversión la restauró. El nodo se
+registró con TLS mutuo en cada etapa. El ejercicio usó una compilación sin
+firma. Repítelo tras verificar el paquete firmado de main.
