@@ -71,4 +71,9 @@ database RTO of 390 ms. The induced lag was 560 bytes and the RPO was one
 acknowledged synthetic commit. The promotion preserved the preceding
 session/lease/outbox transaction. The logical restore and read-only
 standby rebuild passed. This single run measures the lab database path.
-Application failover and persisted administrative audit checks are pending.
+The [hosted run on d5bf3c3](https://github.com/RondineleG/HiKablue/actions/runs/48074863837)
+subsequently passed both recovery jobs. The application job compared the
+restored audit record, session, lease and acknowledged outbox command with
+their pre-backup state. It also confirmed that two later sessions were
+absent. These checks cover logical restore. Measuring service handoff to a
+promoted streaming replica remains open in [#40](https://github.com/RondineleG/HiKablue/issues/40).

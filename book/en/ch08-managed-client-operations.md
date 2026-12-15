@@ -192,3 +192,11 @@ Read the runbook for independent application-level verification.
 
 The failover lab checks that the promoted database rejects the same address
 when requested for a different session.
+
+Compare the [two recovery jobs](https://github.com/RondineleG/HiKablue/actions/runs/48074863837)
+on `d5bf3c3`. Which one proves that an administrative revocation survived
+a backup restore? Look for `backup_audit_state` in the
+[session lab](../../tests/lab/session-e2e.sh). This helper reads the audit
+record, session, lease and command state for comparison. The replica test
+checks a different event, the first successful write after promotion.
+Neither time measures the application switching to a streaming replica.

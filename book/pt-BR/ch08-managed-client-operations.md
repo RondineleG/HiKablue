@@ -195,3 +195,12 @@ somente leitura. O manual inclui a verificação independente na aplicação.
 
 O laboratório de failover verifica que o banco promovido rejeita o mesmo
 endereço quando solicitado para uma sessão diferente.
+
+Compare os [dois testes de recuperação](https://github.com/RondineleG/HiKablue/actions/runs/48074863837)
+da revisão `d5bf3c3`. Qual deles comprova que uma revogação administrativa
+foi preservada após a restauração do backup? Procure `backup_audit_state`
+no [laboratório de sessões](../../tests/lab/session-e2e.sh). A função lê o
+registro de auditoria, a sessão, a concessão de endereço e o estado do
+comando para comparação. O teste da réplica mede a primeira escrita após a
+promoção. Nenhum dos tempos mede a troca da aplicação para uma réplica com
+replicação contínua.

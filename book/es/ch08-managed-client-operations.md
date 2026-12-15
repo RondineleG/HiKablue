@@ -196,3 +196,12 @@ manual incluye la verificación independiente en la aplicación.
 
 El laboratorio de conmutación comprueba que la base promovida rechaza la
 misma dirección cuando se solicita para una sesión distinta.
+
+Compara las [dos pruebas de recuperación](https://github.com/RondineleG/HiKablue/actions/runs/48074863837)
+de `d5bf3c3`. ¿Cuál demuestra que una revocación administrativa se conservó
+al restaurar la copia? Busca `backup_audit_state` en el
+[laboratorio de sesiones](../../tests/lab/session-e2e.sh). Esta función lee
+el registro de auditoría, la sesión, la concesión de dirección y el estado
+del comando para compararlos. La prueba de réplica mide la primera escritura
+tras la promoción. Ningún tiempo mide el cambio de la aplicación a una
+réplica con replicación continua.

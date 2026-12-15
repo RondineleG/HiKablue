@@ -51,7 +51,7 @@ Keep this table current: every milestone change set updates the status and links
 | 2 | Raw TUN ↔ UDP tunnel | **Delivered** in [PR #4](https://github.com/RondineleG/HiKablue/pull/4) — ping verified both ways on Debian 12/13 (delivered out of order, ahead of milestone 1) |
 | 3 | Control plane — PostgreSQL, IPAM, session states, outbox and mTLS `NodeChannel` | **Components delivered** in [PR #11](https://github.com/RondineleG/HiKablue/pull/11), [PR #12](https://github.com/RondineleG/HiKablue/pull/12) and [PR #13](https://github.com/RondineleG/HiKablue/pull/13). M4 integrated them with the running Go agent and Rust engine. |
 | 4 | End-to-end session — encrypted Rust backend, peer lifecycle, local expiration and reconciliation | **Validated in the lab** — [PR #14](https://github.com/RondineleG/HiKablue/pull/14) added the protected dataplane and [PR #21](https://github.com/RondineleG/HiKablue/pull/21) integrated it. The [session lab](tests/lab/session-e2e.md) verifies two-client HTTP, loss of gRPC, expiry and lease release after confirmation. |
-| 5 | Debian deployment, restart recovery, backups and route rollback | **Recovery validated in the lab** — [PR #26](https://github.com/RondineleG/HiKablue/pull/26) delivered same-session recovery. [PR #27](https://github.com/RondineleG/HiKablue/pull/27) verified recovery after engine restart and database restore. [PR #29](https://github.com/RondineleG/HiKablue/pull/29) verifies install, upgrade, and rollback with systemd on Debian 13. |
+| 5 | Debian deployment, restart recovery, backups and route rollback | **Recovery validated in the lab** — [PR #26](https://github.com/RondineleG/HiKablue/pull/26) delivered same-session recovery. [PR #27](https://github.com/RondineleG/HiKablue/pull/27) verified recovery after engine restart and database restore. [PR #46](https://github.com/RondineleG/HiKablue/pull/46) adds fenced PostgreSQL promotion and checks that an audited revocation survives a logical restore. [PR #29](https://github.com/RondineleG/HiKablue/pull/29) verifies install, upgrade, and rollback with systemd on Debian 13. |
 | 6 | WireGuard — agent backend and client configuration | **IPv4 split and full tunnels validated in the lab** — independent WireGuard clients reached the private HTTP service. The full profile adds restricted underlay paths, per-link DNS, NAT, and recovery. [PR #29](https://github.com/RondineleG/HiKablue/pull/29) · [PR #30](https://github.com/RondineleG/HiKablue/pull/30) · [Chapter 7](book/en/ch07-full-tunnel-operation.md) |
 | Post-MVP | Managed WireGuard clients and operations | Device login, bearer renewal, systemd client recovery, dashboard, owner quotas, roaming measurements, backup scheduling, TLS replication, and certificate issuance. [PR #31](https://github.com/RondineleG/HiKablue/pull/31) · [Chapter 8](book/en/ch08-managed-client-operations.md) |
 
@@ -62,6 +62,17 @@ The packaged TUN release upgrade and rollback were verified on an isolated
 Debian 13 VM with systemd. The WireGuard full-tunnel laboratory verifies
 default routing, DNS, outbound IPv6 blocking, NAT, packet sizing, and
 recovery. [Debian runbook](deploy/debian/README.md#wireguard-systemd-profile) · [Remaining work](vpn-debian-specification.md#remaining-work)
+
+### Operational checks
+
+| Area | What the repository verifies | Next deployment check |
+|---|---|---|
+| [Database recovery](docs/postgres-failover.md) · [#46](https://github.com/RondineleG/HiKablue/pull/46) | The replica lab times a committed write after promotion. A separate restore lab checks HTTP recovery, audit and lease state. | Measure application recovery and data loss during a switch to a streaming standby. |
+| [Network acceptance](docs/wireguard-network-acceptance.md) · [#45](https://github.com/RondineleG/HiKablue/pull/45) | Isolated split, full and signed renewal baselines | Agree on thresholds and record results on authorized target networks. |
+| [Telemetry migration](docs/heartbeat-migration.md) · [#50](https://github.com/RondineleG/HiKablue/pull/50) | Authenticated NodeChannel recovery and optional HTTP disablement | Verify systemd credentials and observe legacy callers before removing the route. |
+| [Monitoring](deploy/monitoring/README.md) · [#51](https://github.com/RondineleG/HiKablue/pull/51) | Metrics, alert fixtures and dashboard provisioning | Observe a fault and recovery across the live monitoring stack. |
+| [Security checks](docs/ci-runbook.md#dependency-and-secret-scanning) · [#44](https://github.com/RondineleG/HiKablue/pull/44) | Dependency and secret scans | Verify the required check in the main branch rules. |
+| [Debian release](docs/release-security.md) · [#52](https://github.com/RondineleG/HiKablue/pull/52) | Unsigned candidate, dependency inventory, installation and rollback | Verify a signed candidate from main and its upgrade under systemd. |
 
 ## Validate locally
 
