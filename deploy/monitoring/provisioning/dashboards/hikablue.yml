@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: HiKablue
+    folder: HiKablue
+    type: file
+    options:
+      path: /etc/hikablue-monitoring/dashboards
+    disableDeletion: true
+    allowUiUpdates: false
