@@ -1,0 +1,47 @@
+name: WireGuard isolated baselines
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/wireguard-baseline.yml'
+      - 'agent-go/**'
+      - 'control-dotnet/**'
+      - 'engine-rust/**'
+      - 'tests/lab/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    name: WireGuard baseline (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [wireguard, wireguard-full, wireguard-oidc]
+    env:
+      GOTOOLCHAIN: local
+      LAB_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: agent-go/.go-version
+          cache-dependency-path: agent-go/go.sum
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          global-json-file: global.json
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: engine-rust
+      - name: Install isolated lab prerequisites
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: bash tests/lab/install-wireguard-runner-tools.sh
+      - name: Run namespace baseline with synthetic traffic
+        run: bash tests/lab/session-e2e.sh "--$LAB_MODE"
