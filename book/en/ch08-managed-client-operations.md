@@ -169,3 +169,34 @@ The scan on a5733ba blocked two Go advisories and one .NET advisory. Compare the
 golang.org/x/net v0.64.0 // indirect
 <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
 ```
+
+## PostgreSQL failover
+
+The [failover runbook](../../docs/postgres-failover.md) measures the database
+recovery window. Fence the old primary, promote the standby, verify a write,
+and rebuild the old endpoint from the current primary. Reconnect the
+control plane only after verifying the new writer. RTO is the recovery time
+objective. RPO is the recovery point objective and accounts for work lost.
+
+The replica lab checks the role returned by PostgreSQL.
+
+```bash
+[[ $(standby -c 'SELECT pg_is_in_recovery()') = f ]]
+```
+
+The `standby` helper runs the client against the second endpoint. The
+`-c` flag sends one SQL statement and the Bash test expects false after
+promotion. For an exercise, find the same function invoked on the rebuilt
+member. Its result must be true because that member is now a read-only standby.
+Read the runbook for independent application-level verification.
+
+The failover lab checks that the promoted database rejects the same address
+when requested for a different session.
+
+Compare the [two recovery jobs](https://github.com/RondineleG/HiKablue/actions/runs/48074863837)
+on `d5bf3c3`. Which one proves that an administrative revocation survived
+a backup restore? Look for `backup_audit_state` in the
+[session lab](../../tests/lab/session-e2e.sh). This helper reads the audit
+record, session, lease and command state for comparison. The replica test
+checks a different event, the first successful write after promotion.
+Neither time measures the application switching to a streaming replica.

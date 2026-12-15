@@ -172,3 +172,36 @@ El análisis de a5733ba bloqueó dos avisos de Go y uno de .NET. Compara las ver
 golang.org/x/net v0.64.0 // indirect
 <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
 ```
+
+## Conmutación de PostgreSQL
+
+El [manual de conmutación](../../docs/postgres-failover.md) mide el intervalo
+de recuperación de la base de datos. Aísla el primario anterior, promueve la
+réplica, verifica una escritura y reconstruye el nodo anterior desde el
+nuevo primario. Reconecta el plano de control después de verificar el
+nuevo destino de escritura. RTO es el objetivo de tiempo de recuperación.
+RPO es el objetivo de punto de recuperación y mide el trabajo perdido.
+
+El laboratorio comprueba el rol devuelto por PostgreSQL.
+
+```bash
+[[ $(standby -c 'SELECT pg_is_in_recovery()') = f ]]
+```
+
+La función `standby` ejecuta el cliente hacia el segundo destino. La opción
+`-c` envía una sentencia SQL y la prueba Bash espera falso después de la
+promoción. Como ejercicio, busca la misma función en el miembro reconstruido.
+Debe devolver verdadero porque ahora es una réplica de solo lectura. El
+manual incluye la verificación independiente en la aplicación.
+
+El laboratorio de conmutación comprueba que la base promovida rechaza la
+misma dirección cuando se solicita para una sesión distinta.
+
+Compara las [dos pruebas de recuperación](https://github.com/RondineleG/HiKablue/actions/runs/48074863837)
+de `d5bf3c3`. ¿Cuál demuestra que una revocación administrativa se conservó
+al restaurar la copia? Busca `backup_audit_state` en el
+[laboratorio de sesiones](../../tests/lab/session-e2e.sh). Esta función lee
+el registro de auditoría, la sesión, la concesión de dirección y el estado
+del comando para compararlos. La prueba de réplica mide la primera escritura
+tras la promoción. Ningún tiempo mide el cambio de la aplicación a una
+réplica con replicación continua.

@@ -70,6 +70,12 @@ backup into a separate database while client A keeps running. It checks for
 HTTP `503` before the exit node registers, then verifies that a fresh
 backend can restore HTTP connectivity at a lower numerical key epoch while
 preserving client A's session ID, owner token, virtual IP and lease.
+The lab compares an audited revocation and its acknowledged command and
+released lease with the saved state. It also checks that two sessions
+created after the backup are absent. The `APPLICATION RESTORE LAB` line
+reports elapsed time from shutdown through HTTP recovery. Compare this
+with the [replica lab](../../docs/postgres-failover.md), which times the
+first committed write after fencing and promotion.
 
 The service namespace runs `python3 -m http.server` bound to
 `10.80.1.100:8080` behind the exit node. The control plane leases only

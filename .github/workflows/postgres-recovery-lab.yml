@@ -1,0 +1,62 @@
+name: PostgreSQL recovery lab
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/postgres-recovery-lab.yml'
+      - 'control-dotnet/**'
+      - 'deploy/debian/**'
+      - 'tests/deploy/postgres-*.sh'
+      - 'tests/lab/**'
+
+permissions:
+  contents: read
+
+jobs:
+  database:
+    name: Fenced database failover on Debian 13
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Test guarded restore and isolated promotion, fencing, and rebuild
+        run: |
+          bash tests/deploy/postgres-backup-restore.test.sh
+          git archive HEAD | docker run --rm -i --network none \
+            postgres:16-trixie@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a \
+            bash -c 'set -eu; mkdir -p /tmp/source; tar -x -C /tmp/source; bash /tmp/source/tests/deploy/postgres-replica.lab.sh'
+
+  client:
+    name: Client reconnect after restoring a database
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: agent-go/.go-version
+          cache-dependency-path: agent-go/go.sum
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          global-json-file: global.json
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: engine-rust
+      - name: Ensure PostgreSQL 16 lab tools are present
+        run: |
+          if [ ! -x /usr/lib/postgresql/16/bin/initdb ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-16
+          fi
+      - name: Run restored-database session test in isolated namespaces
+        run: |
+          set -o pipefail
+          bash tests/lab/session-e2e.sh --database-restore | tee "$RUNNER_TEMP/postgres-recovery.log"
+          observation=$(grep '^APPLICATION RESTORE LAB:' "$RUNNER_TEMP/postgres-recovery.log")
+          echo "::notice title=Application restore measurement::$observation"

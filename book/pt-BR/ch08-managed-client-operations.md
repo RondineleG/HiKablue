@@ -171,3 +171,36 @@ A análise de a5733ba bloqueou dois alertas de Go e um de .NET. Compare as vers�
 golang.org/x/net v0.64.0 // indirect
 <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
 ```
+
+## Failover do PostgreSQL
+
+O [manual de failover](../../docs/postgres-failover.md) mede a janela de
+recuperação do banco. Isole o primário anterior, promova a réplica, verifique
+uma escrita e reconstrua o nó anterior a partir do novo primário. Reconecte o
+plano de controle após verificar o novo destino de escrita. RTO é o objetivo
+de tempo de recuperação. RPO é o objetivo de ponto de recuperação e mede
+o trabalho perdido.
+
+O laboratório verifica o papel retornado pelo PostgreSQL.
+
+```bash
+[[ $(standby -c 'SELECT pg_is_in_recovery()') = f ]]
+```
+
+A função `standby` executa o cliente no segundo destino. A opção `-c`
+envia uma instrução SQL e o teste Bash espera falso após a promoção.
+Como exercício, encontre a mesma função no membro reconstruído. Seu
+resultado deve ser verdadeiro porque esse membro agora é uma réplica
+somente leitura. O manual inclui a verificação independente na aplicação.
+
+O laboratório de failover verifica que o banco promovido rejeita o mesmo
+endereço quando solicitado para uma sessão diferente.
+
+Compare os [dois testes de recuperação](https://github.com/RondineleG/HiKablue/actions/runs/48074863837)
+da revisão `d5bf3c3`. Qual deles comprova que uma revogação administrativa
+foi preservada após a restauração do backup? Procure `backup_audit_state`
+no [laboratório de sessões](../../tests/lab/session-e2e.sh). A função lê o
+registro de auditoria, a sessão, a concessão de endereço e o estado do
+comando para comparação. O teste da réplica mede a primeira escrita após a
+promoção. Nenhum dos tempos mede a troca da aplicação para uma réplica com
+replicação contínua.
