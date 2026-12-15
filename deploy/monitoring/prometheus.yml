@@ -1,0 +1,18 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 4s
+
+rule_files:
+  - alerts.yml
+
+scrape_configs:
+  - job_name: hikablue-control
+    scheme: https
+    http_headers:
+      X-Hikablue-Metrics-Token:
+        files: [/etc/hikablue-monitoring/control.token]
+    tls_config:
+      ca_file: /etc/hikablue-monitoring/control-ca.crt
+    static_configs:
+      - targets: ['127.0.0.1:7443']
