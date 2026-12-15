@@ -18,7 +18,7 @@ if ! trivy fs --config '' --ignorefile '' --secret-config '' --skip-version-chec
     exit 1
 fi
 if ! trivy fs --config '' --ignorefile '' --skip-version-check \
-    --scanners vuln --pkg-types library --list-all-pkgs --format json \
+    --scanners vuln --pkg-types library --include-dev-deps --list-all-pkgs --format json \
     --output "$snapshot/dependencies.json" "$snapshot/source" 2>"$snapshot/dependency.log"; then
     echo 'Dependency scan did not complete. Check scanner availability and advisory database access.' >&2
     exit 1

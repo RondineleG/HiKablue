@@ -34,6 +34,17 @@ class ScanPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inventory missing"):
             evaluate(self.report, [], self.today)
 
+    def test_dashboard_dev_dependency_is_required_and_enforced(self):
+        target = "tests/dashboard/package-lock.json"
+        self.assertEqual(REQUIRED[target], "npm")
+        results = self.report["Results"]
+        dashboard = next(item for item in results if item["Target"] == target)
+        dashboard["Vulnerabilities"] = [self.finding]
+        self.assertEqual(evaluate(self.report, [], self.today), 1)
+        results.remove(dashboard)
+        with self.assertRaisesRegex(ValueError, "inventory missing"):
+            evaluate(self.report, [], self.today)
+
     def test_blocking_advisory_and_expiring_exception(self):
         self.result["Vulnerabilities"] = [self.finding]
         self.assertEqual(evaluate(self.report, [], self.today), 1)

@@ -118,7 +118,11 @@ python3 -B -m unittest discover -s tests/security -p '*_test.py'
 rm -rf -- "$scanner_dir"
 ```
 
-Trivy inventories Cargo.lock, go.mod and go.sum, and both NuGet lockfiles.
+Trivy must report five inventories. These come from Cargo.lock, go.mod,
+both NuGet lockfiles and `tests/dashboard/package-lock.json`. The dashboard
+tests use Playwright as a development dependency. Keep `--include-dev-deps`
+enabled so that Trivy includes it. If the npm inventory is missing, check
+the lockfile and scanner options before investigating advisory results.
 Review each reported advisory by ID, affected version, path, and fix version.
 High, Critical, and Unknown findings block the gate. Low and Medium findings
 are visible for triage. Upgrade the dependency and regenerate its lockfile.

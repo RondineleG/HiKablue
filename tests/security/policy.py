@@ -9,6 +9,7 @@ from pathlib import Path
 REQUIRED = {
     "engine-rust/Cargo.lock": "cargo",
     "agent-go/go.mod": "gomod",
+    "tests/dashboard/package-lock.json": "npm",
     "control-dotnet/VpnControl/packages.lock.json": "nuget",
     "control-dotnet/VpnControl.Tests/packages.lock.json": "nuget",
 }
