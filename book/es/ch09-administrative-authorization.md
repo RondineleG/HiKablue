@@ -56,3 +56,25 @@ la inserción. EF Core es el mapeador de datos de .NET. `db` es el contexto,
 La prueba de permisos de PostgreSQL verifica la inserción con el rol de
 ejecución, la lectura con el rol de revisión y el rechazo de actualizaciones,
 eliminaciones y vaciados de la tabla.
+
+## Inicio de sesión del panel con PKCE
+
+El navegador conserva un estado breve y un verificador durante la
+redirección. Consume ambos antes de canjear el código y mantiene el token
+en memoria. El [manual](../../deploy/debian/README.md#operations-dashboard-and-owner-quota)
+indica la redirección y los destinos autorizados del emisor.
+
+```javascript
+    const state = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+```
+
+La primera línea crea el estado aleatorio de retorno. La segunda crea un
+verificador PKCE independiente. El navegador envía un desafío SHA-256 y
+luego demuestra que tiene el verificador. Ejecuta la prueba de estado
+incorrecto. Debe haber cero canjes. PKCE es Proof Key for Code Exchange,
+S256 es el método de desafío SHA-256 y `base64Url` codifica bytes para
+una URL. El token se borra al cerrar la sesión o al vencer.
+
+La prueba de callback de un solo uso confirma que volver a abrir la misma
+URL mantiene el contador de intercambios en uno.
