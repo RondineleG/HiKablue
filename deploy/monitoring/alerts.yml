@@ -1,0 +1,45 @@
+groups:
+  - name: hikablue
+    rules:
+      - alert: HiKablueScrapeUnavailable
+        expr: up{job="hikablue-control"} == 0 or absent(up{job="hikablue-control"})
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: HiKablue control-plane scrape is unavailable
+      - alert: HiKablueDatabaseUnavailable
+        expr: hikablue_database_up{job="hikablue-control"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: HiKablue metrics cannot query PostgreSQL
+      - alert: HiKablueNoHealthyNodes
+        expr: hikablue_nodes_healthy{job="hikablue-control"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: No fresh and healthy HiKablue nodes are reporting
+      - alert: HiKablueNodeTelemetryStale
+        expr: hikablue_nodes_stale{job="hikablue-control"} > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: At least one registered HiKablue node stopped reporting
+      - alert: HiKablueOutboxFailures
+        expr: increase(hikablue_outbox_failures_total{job="hikablue-control"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: HiKablue outbox command failures increased
+      - alert: HiKablueServerErrorRate
+        expr: rate(hikablue_http_responses_total{job="hikablue-control",class="5xx"}[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: HiKablue has sustained server errors
