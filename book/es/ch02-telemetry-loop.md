@@ -371,3 +371,18 @@ unidad de systemd.
 ```bash
 dotnet test control-dotnet/VpnControl.Tests --filter HttpContractTests
 ```
+
+### Observar una interrupción real
+Ejecuta `bash tests/lab/session-e2e.sh --monitoring` en el
+[entorno aislado](../../deploy/monitoring/README.md#live-recovery-lab).
+Lee [la prueba](../../tests/lab/monitoring.sh).
+
+```bash
+    wait_for 60 monitor_sample hikablue_database_up 0 || fail "database failure not visible"
+```
+
+El bucle hace hasta 60 intentos. La función consulta la fuente de datos del
+panel y espera un cero para la salud de la base de datos. ¿Por qué exigir
+una muestra? La ausencia de datos puede indicar un fallo del exportador.
+Comprueba que la alerta de recolección siga inactiva mientras se activa la
+alerta de la base de datos.

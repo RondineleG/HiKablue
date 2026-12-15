@@ -43,10 +43,10 @@ case "${1:-normal}" in
     --wireguard-full) MODE=wireguard; SUPERVISE_A=1; WG_FORWARDING=1; WG_FULL=1 ;;
     --wireguard-oidc) MODE=wireguard; WG_OIDC=1 ;;
     --drop) MODE=drop ;;
-    --telemetry) MODE=telemetry ;;
+    --telemetry|--monitoring) MODE=${1#--} ;;
     --expire-restart) MODE=expire-restart ;;
     --engine-restart|--database-failover|--database-restore) MODE=${1#--}; SUPERVISE_A=1; REKEY_A=1 ;;
-    *) echo "usage: $0 [--two-cli|--wireguard|--wireguard-forwarding|--wireguard-full|--wireguard-oidc|--telemetry|--drop|--expire-restart|--engine-restart|--database-failover|--database-restore]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--two-cli|--wireguard|--wireguard-forwarding|--wireguard-full|--wireguard-oidc|--telemetry|--monitoring|--drop|--expire-restart|--engine-restart|--database-failover|--database-restore]" >&2; exit 2 ;;
 esac
 if [ "$MODE" = wireguard ] && ! command -v wg >/dev/null; then
     echo "wireguard-tools and kernel WireGuard support are required" >&2
@@ -87,11 +87,11 @@ SERVER_ENGINE_PID=""
 WG_AGENT_PID=""
 lab_scope_init
 
-read -r CTRL_PORT PROXY_PORT PGPORT STANDBY_PORT < <(python3 - <<'PY'
+read -r CTRL_PORT PROXY_PORT PGPORT STANDBY_PORT PROM_PORT GRAF_PORT < <(python3 - <<'PY'
 import socket
 socks = []
 ports = []
-for _ in range(4):
+for _ in range(6):
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
     ports.append(s.getsockname()[1])
@@ -160,6 +160,7 @@ fail() {
 }
 
 cleanup() {
+    if declare -F stop_monitoring >/dev/null; then stop_monitoring; fi
     if [ "$WG_OIDC" = 1 ]; then stop_oidc_issuer; fi
     kill_user_pid "$PROXY_PID"
     kill_user_pid "$BLOOP_PID"
@@ -289,6 +290,11 @@ wait_for 20 lab_as_root ip netns exec "$NS_SVC" curl --noproxy '*' --connect-tim
     -fsS http://10.80.1.100:8080/ || { tail -30 "$RUN_DIR/http.log" >&2; fail "HTTP service did not become ready"; }
 
 control_settings=()
+if [ "$MODE" = monitoring ]; then
+    # shellcheck source=tests/lab/monitoring.sh
+    . tests/lab/monitoring.sh
+    prepare_monitoring "$PROM_PORT" "$GRAF_PORT"
+fi
 
 start_control() {
     local log_file=$1
@@ -395,7 +401,7 @@ TARGET_PORT=$CTRL_PORT
 if [ "$MODE" = wireguard ]; then
     start_proxy 0 "$RUN_DIR/proxy.log"
     TARGET_PORT=$PROXY_PORT
-elif [ "$MODE" != normal ] && [ "$MODE" != two-cli ] && [ "$MODE" != telemetry ]; then
+elif [ "$MODE" != normal ] && [ "$MODE" != two-cli ] && [ "$MODE" != telemetry ] && [ "$MODE" != monitoring ]; then
     start_proxy 900 "$RUN_DIR/proxy.log"
     TARGET_PORT=$PROXY_PORT
 fi
@@ -403,7 +409,7 @@ start_agent "$TARGET_PORT" "$AGENT_LOG"
 wait_for 15 node_registered \
     || { tail -80 "$AGENT_LOG" >&2; tail -40 "$CTRL_LOG" >&2; fail "agent never registered"; }
 
-if [ "$MODE" = telemetry ]; then
+if [ "$MODE" = telemetry ] || [ "$MODE" = monitoring ]; then
     node_matches() {
         api "$CTRL_URL/v1/nodes" -H "X-Admin-Token: $ADMIN_TOKEN" |
             jq -e --arg predicate "$1" '
@@ -429,6 +435,7 @@ if [ "$MODE" = telemetry ]; then
     lab_as_root ip netns exec "$NS_A" python3 -c \
         'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.sendto(b"67890",("192.168.50.1",51820))'
     wait_for 15 node_matches five || fail "gRPC telemetry did not report fresh metrics after reconnect"
+    if [ "$MODE" = monitoring ]; then monitoring_lab; fi
     echo "PASS: mTLS telemetry, engine outage and recovery, and disabled HTTP heartbeat"
     exit 0
 fi
@@ -870,7 +877,7 @@ if [ "$REKEY_A" = 1 ]; then
     if [ "$MODE" = database-failover ]; then
         # shellcheck source=tests/lab/application-failover.sh
         . tests/lab/application-failover.sh
-        start_streaming_standby
+        start_streaming_standby "$STANDBY_PORT"
     fi
     if [ "$MODE" = database-restore ] || [ "$MODE" = database-failover ]; then
         log "record a committed administrative revocation before backing up the database"

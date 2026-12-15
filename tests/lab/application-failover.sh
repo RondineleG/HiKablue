@@ -2,6 +2,7 @@
 # Sourced only by session-e2e.sh. Both clusters belong to its private run directory.
 # shellcheck disable=SC2154
 start_streaming_standby() {
+    STANDBY_PORT=$1
     local conn
     printf '127.0.0.1:%s:replication:%s:%s\n' "$PGPORT" "$(id -un)" "$PGPASSWORD" >"$RUN_DIR/replica.pass"
     conn="host=127.0.0.1 port=$PGPORT user=$(id -un) passfile=$RUN_DIR/replica.pass"

@@ -8,6 +8,7 @@ on:
       - 'control-dotnet/**'
       - 'engine-rust/**'
       - 'tests/lab/**'
+      - 'deploy/monitoring/**'
   push:
     branches: [main]
     paths:
@@ -16,6 +17,7 @@ on:
       - 'control-dotnet/**'
       - 'engine-rust/**'
       - 'tests/lab/**'
+      - 'deploy/monitoring/**'
 
 permissions:
   contents: read
@@ -24,7 +26,7 @@ jobs:
   heartbeat:
     name: mTLS telemetry and engine recovery
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       GOTOOLCHAIN: local
     steps:
@@ -47,8 +49,8 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y postgresql-16
           fi
-      - name: Observe telemetry on the isolated NodeChannel
-        run: bash tests/lab/session-e2e.sh --telemetry
+      - name: Test telemetry and live monitoring recovery
+        run: bash tests/lab/session-e2e.sh --monitoring
       - name: Verify reconciliation after control-stream interruption
         run: bash tests/lab/session-e2e.sh --drop
       - name: Verify local expiry across an agent restart
