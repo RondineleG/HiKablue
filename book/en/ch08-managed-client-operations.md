@@ -215,3 +215,12 @@ as its source. Run `python3 tests/security/main_rule.py` with the GitHub
 command-line client signed in. Why could it fail after a successful scan?
 The [runbook](../../docs/ci-runbook.md#required-check-for-release-candidates)
 explains how to check whether the rule actually requires that scan on main.
+
+### Revision exercise · MVP candidate
+
+Read the [lab results](../../docs/release-security.md#mvp-candidate-lab-results)
+for `64f8ef7`. Why did the legacy endpoint return `401`, then `404`, then
+`401`? Without a valid token the enabled route rejects the request. The
+upgrade disabled the route and rollback restored it. The node registered
+over mutual TLS at every stage. The exercise used an unsigned build.
+Repeat it after verifying the signed package from main.

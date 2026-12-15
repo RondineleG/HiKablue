@@ -77,6 +77,16 @@ reports elapsed time from shutdown through HTTP recovery. Compare this
 with the [replica lab](../../docs/postgres-failover.md), which times the
 first committed write after fencing and promotion.
 
+Use `--database-failover` to keep the client running through a
+[streaming standby promotion](../../docs/postgres-failover.md#streaming-application-handoff).
+Compare the time to commit a write with the time to verify HTTP and lease
+continuity. The lab waits for replay before fencing the old primary.
+
+Use `--monitoring` on a dedicated runner with native Linux Docker. The lab
+starts [Prometheus and Grafana](../../deploy/monitoring/README.md) with
+loopback listeners, checks dashboard queries and waits for alerts to fire
+and clear during database and node interruptions.
+
 The service namespace runs `python3 -m http.server` bound to
 `10.80.1.100:8080` behind the exit node. The control plane leases only
 `10.80.1.128/25`, so this test address can never collide with a client VIP.
@@ -168,6 +178,10 @@ tests/lab/session-e2e.sh --engine-restart
 
 # milestone 5 recovery with a live client after restoring an older database
 tests/lab/session-e2e.sh --database-restore
+
+# streaming standby handoff and live monitoring, in separate runs
+tests/lab/session-e2e.sh --database-failover
+tests/lab/session-e2e.sh --monitoring
 
 # repository quality gate, including the privileged labs and the
 # ownership-registry safety test

@@ -77,3 +77,35 @@ Use a new output directory. The test verifier uses ephemeral fixture
 signatures for policy and tamper cases. The package exercise uses an
 isolated root with systemd disabled. The trusted OIDC signing path is
 exercised by a dispatch on main after the workflow is approved and merged.
+
+## MVP candidate lab results
+
+[PR #53](https://github.com/RondineleG/HiKablue/pull/53) combines the
+following isolated exercises. Timing values describe individual runs.
+The network samples used synthetic services inside Linux namespaces.
+
+| Revision and exercise | Observed result |
+| --- | --- |
+| [5e8f2f3 · streaming promotion](https://github.com/RondineleG/HiKablue/actions/runs/49553684372) | From the stop request, a write committed at 351 ms and application checks passed at 3,570 ms. The caught-up standby retained the active lease and audited revocation. |
+| [50aa415 · monitoring](https://github.com/RondineleG/HiKablue/actions/runs/49554148092) | Nine dashboard panels, live queries through Grafana and three alerts firing and clearing passed. |
+| [58d47df · WireGuard](https://github.com/RondineleG/HiKablue/actions/runs/49555142753) | Both clients completed all 30 HTTP samples in each profile. Split p95 was 4.07/3.60 ms for A/B and full scenario p95 was 2.30/2.21 ms. Roaming recovered in 38 ms. Both TCP directions reached 33.5 Mbit/s. Signed token renewal passed separately. |
+| 64f8ef7 · offline Debian 13 VM | The unsigned Linux x86-64 build passed upgrade from 53ddd9273238 and rollback to that baseline with systemd. Registration, admin access, tunneled HTTP and revocation passed at each stage. The legacy probe returned 401, 404 and 401 as the route was disabled and restored. |
+
+For the VM exercise, use the [systemd test](../tests/deploy/systemd-upgrade.test.sh)
+in a disposable guest with the two extracted release directories.
+
+```bash
+bash tests/deploy/systemd-upgrade.test.sh "$BASELINE" "$CANDIDATE"
+```
+
+The lab archive for `1.0.0-rc.1` had SHA-256
+`3291c8900beb6de590c16450adecbcbf67daa3f5ed651eb16f23ddb88e054453`.
+This identifies the unsigned experiment only. Retain heartbeat compatibility
+until the [migration criteria](heartbeat-migration.md) are met. Deployment
+network acceptance requires a separately approved scope.
+
+Before releasing, confirm the [required security check](ci-runbook.md#required-check-for-release-candidates)
+and independent maintainer approval. After merge, dispatch **Debian release
+candidate** on main with version `1.0.0-rc.1`. Verify the attestations against
+the reviewed main commit, record the new digests and repeat the VM test
+with verified releases before tagging or publication.

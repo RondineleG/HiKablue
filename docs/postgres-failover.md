@@ -75,8 +75,8 @@ The [hosted run on d5bf3c3](https://github.com/RondineleG/HiKablue/actions/runs/
 subsequently passed both recovery jobs. The application job compared the
 restored audit record, session, lease and acknowledged outbox command with
 their pre-backup state. It also confirmed that two later sessions were
-absent. These checks cover logical restore. Measuring service handoff to a
-promoted streaming replica remains open in [#40](https://github.com/RondineleG/HiKablue/issues/40).
+absent. These checks cover logical restore. The streaming lab below measures the
+application handoff tracked in [#40](https://github.com/RondineleG/HiKablue/issues/40).
 
 ## Streaming application handoff
 
