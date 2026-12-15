@@ -114,6 +114,64 @@ Leia o [registro de aceitação](../../docs/wireguard-network-acceptance.md). Co
 
 A matriz isolada no executor hospedado passou nos três modos. O túnel completo mediu 37 ms para recuperar HTTP após a mudança de rede e 33,5 Mbit/s de TCP em cada direção.
 
+## Verificação de dependências e segredos
+
+Uma dependência pode introduzir uma vulnerabilidade mesmo sem mudanças no
+código da aplicação. O Trivy inventaria as dependências de Cargo, Go e NuGet
+declaradas no estado registrado do repositório. Ele verifica padrões de
+credenciais nesse mesmo estado. O fluxo executa nas solicitações de mudança,
+nas atualizações de main e semanalmente.
+
+Os testes do painel usam o Playwright no navegador. O gerenciador de pacotes
+npm registra a versão em `tests/dashboard/package-lock.json`. Por padrão,
+o Trivy ignora dependências de desenvolvimento. A opção `--include-dev-deps`
+em [scan.sh](../../tests/security/scan.sh) inclui essas dependências.
+Encontre `test_dashboard_dev_dependency_is_required_and_enforced` nos
+[testes da política](../../tests/security/policy_test.py). Por que o teste
+remove a entrada do painel? A primeira verificação do resultado bloqueia um
+alerta de gravidade alta. A seguinte rejeita um relatório incompleto mesmo
+que os outros quatro inventários estejam limpos.
+
+Leia [a política](../../tests/security/policy.py) nesta ordem.
+
+```python
+        inventories.add(target)
+```
+
+Após validar o formato do inventário, os nomes e as versões dos pacotes,
+a linha registra o manifesto analisado. Um inventário ausente bloqueia a
+verificação, mesmo em um relatório válido. Avisos de gravidade alta, crítica
+e desconhecida bloqueiam o fluxo salvo exceção exata, com vencimento e
+vinculada a uma issue. Cada renovação exige nova revisão do mantenedor.
+Ocorrências de segredos sempre bloqueiam o fluxo.
+
+No Linux x86-64, siga o [manual](../../docs/ci-runbook.md#dependency-and-secret-scanning)
+para instalar e executar o verificador. Teste a política com o comando
+abaixo e leia a prova que muda a data da exceção. Preveja o resultado se
+ela vencer hoje. O teste verifica que o fluxo falha.
+
+```bash
+python3 -B -m unittest discover -s tests/security -p '*_test.py'
+```
+
+Em caso de falha, verifique o acesso à base de avisos. Um resultado aprovado
+cobre o estado registrado e as vulnerabilidades conhecidas.
+
+**Glossário.** Trivy é o verificador. Um aviso descreve uma vulnerabilidade
+conhecida. Cargo, os módulos Go e NuGet gerenciam dependências de Rust,
+Go e .NET. Um arquivo de bloqueio registra as versões resolvidas.
+`result` descreve o alvo, `Packages` lista suas dependências e
+`inventories` registra os alvos analisados. `python3` inicia Python,
+`-B` evita arquivos de bytecode, `-m unittest` executa os testes e
+`discover -s -p` escolhe o diretório inicial e o padrão de nomes.
+
+A análise de a5733ba bloqueou dois alertas de Go e um de .NET. Compare as versões abaixo com a revisão original. O arquivo de módulos Go seleciona a biblioteca de rede. A referência direta do NuGet define a versão de criptografia nos dois grafos. Repita a análise após restaurar os dois arquivos de bloqueio. O resultado cobre apenas a base atual de alertas.
+
+```text
+golang.org/x/net v0.64.0 // indirect
+<PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+```
+
 ## Failover do PostgreSQL
 
 O [manual de failover](../../docs/postgres-failover.md) mede a janela de

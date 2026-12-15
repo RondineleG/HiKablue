@@ -636,3 +636,26 @@ reactivó.
 - `r8` — publicación del stream endurecida: los streams sustitutos quedan ocultos mientras el registro no confirma y se publican solo después del commit de la transacción.
 - `r9` — Actualiza el contrato de sockets y el reinicio con la recuperación de la misma sesión.
 - `r10` — La [issue #33](https://github.com/RondineleG/HiKablue/issues/33) amplía el gate de calidad a los pushes a `main`.
+
+## Migración de latidos a NodeChannel
+
+El ejercicio actual usa el mismo NodeChannel autenticado que un agente
+desplegado. El [manual](../../docs/heartbeat-migration.md) identifica la
+prueba HTTP histórica y los pasos de migración y reversión.
+
+```csharp
+        if (!HeartbeatAuth.Enabled(app.Configuration))
+        {
+            return Task.CompletedTask;
+        }
+```
+
+La primera línea lee la configuración explícita. El retorno termina el
+registro del punto de entrada antes de agregar la ruta. Como ejercicio,
+ejecuta la prueba de contrato HTTP y compara el 404 de la ruta anterior con
+el 200 del punto de vida. HTTP 404 indica que el recurso no existe. mTLS es
+seguridad de transporte mutua, NodeChannel es el flujo gRPC autenticado y
+`app.Configuration` contiene la configuración.
+
+El complemento de systemd reinicia la lista de credenciales cifradas.
+Conserva el origen y el nombre de las demás credenciales antes de reiniciar.

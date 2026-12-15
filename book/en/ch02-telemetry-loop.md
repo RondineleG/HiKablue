@@ -294,3 +294,59 @@ pub(crate) async fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
   recovery observed; 32 Rust tests, 3 Go tests, 3 C# tests. The HTTP
   heartbeat and in-memory registry are deliberately temporary — they are
   replaced by gRPC and PostgreSQL in the control-plane milestone.
+
+## Prometheus and Grafana
+
+The control plane exposes bounded aggregates to an authenticated scraper.
+A recent but unhealthy node, a stale node, a missing scrape and a healthy
+zero value have different meanings. The [monitoring runbook](../../deploy/monitoring/README.md)
+describes how to reproduce the dashboard and alerts.
+
+```csharp
+        var recent = known.Where(node => node.LastSeen >= cutoff).ToArray();
+        var healthy = recent.Where(node => node.EngineHealthy).ToArray();
+```
+
+The first line keeps nodes with a heartbeat in the freshness window.
+The second keeps recent nodes whose last heartbeat reported engine health.
+Run the alert exercises with `promtool test rules alerts.test.yml`.
+In the stale-scrape case, check that the scrape alert fires without creating
+an unhealthy-node count. Prometheus collects metrics, Grafana displays
+them, and `promtool` tests rules. A gauge is a snapshot that may increase
+or decrease. `cutoff` is the oldest heartbeat timestamp still considered recent.
+
+The alert-rule exercise also checks that scrape, database and node alerts
+clear after the corresponding signal recovers.
+
+## NodeChannel heartbeat migration
+
+The current telemetry exercise uses the same authenticated NodeChannel
+as a deployed agent. The [migration runbook](../../docs/heartbeat-migration.md)
+records the HTTP fixture and the supported migration and rollback steps.
+
+```csharp
+        if (!HeartbeatAuth.Enabled(app.Configuration))
+        {
+            return Task.CompletedTask;
+        }
+```
+
+The first line reads the explicit legacy setting. The return finishes
+endpoint registration before the route is added. As an exercise, run the
+disabled heartbeat HTTP contract test and compare the 404 from the
+old route with the 200 from liveness. HTTP 404 means the resource is absent.
+mTLS is mutual Transport Layer Security. NodeChannel is the authenticated
+gRPC stream, and `app.Configuration` holds the deployment settings.
+
+The hosted NodeChannel lab exercises telemetry, recovery after stream
+interruption, and local session expiry across an agent restart.
+
+From the repository root, run the [HTTP contract tests](../../control-dotnet/VpnControl.Tests/HttpContractTests.cs).
+The .NET test runner uses `--filter` to select tests whose full name contains
+`HttpContractTests`. Compare the missing-token case (401) with the disabled
+route (404). Only the first reaches the token check. Disabling the route
+does not remove the systemd credential requirement from the service unit.
+
+```bash
+dotnet test control-dotnet/VpnControl.Tests --filter HttpContractTests
+```

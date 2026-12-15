@@ -103,6 +103,24 @@ public class HttpContractTests : IClassFixture<WebApplicationFactory<Program>>
     }
 
     [Fact]
+    public async Task DisabledHeartbeatDoesNotRequireCredentialOrRegisterRoute()
+    {
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["VpnControl:LegacyHeartbeatEnabled"] = "false",
+                    ["VpnControl:HeartbeatToken"] = null
+                })));
+        using var client = factory.CreateClient();
+        using var heartbeat = await client.PostAsJsonAsync("/internal/heartbeats",
+            new { nodeId = "disabled", engineHealthy = true });
+        Assert.Equal(HttpStatusCode.NotFound, heartbeat.StatusCode);
+        using var live = await client.GetAsync("/health/live");
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+    }
+
+    [Fact]
     public async Task HeartbeatBlankNodeIdReturns422()
     {
         var response = await PostHeartbeat(

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -412,6 +413,24 @@ func (h *EngineHandler) EngineHealthy() bool {
 	defer cancel()
 	_, err := FetchMetrics(ctx, h.MetricsSock)
 	return err == nil
+}
+
+// HeartbeatSample reads health and counters from the same bounded socket call.
+func (h *EngineHandler) HeartbeatSample(ctx context.Context) (bool, map[string]int64) {
+	ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	metrics, err := FetchMetrics(ctx, h.MetricsSock)
+	if err != nil {
+		return false, nil
+	}
+	return true, map[string]int64{
+		"rx_bytes":     int64(min(metrics.RxBytes, math.MaxInt64)),
+		"tx_bytes":     int64(min(metrics.TxBytes, math.MaxInt64)),
+		"rx_pkts":      int64(min(metrics.RxPkts, math.MaxInt64)),
+		"tx_pkts":      int64(min(metrics.TxPkts, math.MaxInt64)),
+		"dropped_pkts": int64(min(metrics.DroppedPkts, math.MaxInt64)),
+		"peers":        int64(min(metrics.Peers, math.MaxInt64)),
+	}
 }
 
 // ExpireDuePeers enforces expiration locally while the node is offline from

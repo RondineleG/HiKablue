@@ -113,6 +113,63 @@ Read the [acceptance record](../../docs/wireguard-network-acceptance.md). For th
 
 The hosted isolated matrix later passed all three modes. Its full-tunnel run measured 37 ms HTTP recovery after roaming and 33.5 Mbit/s TCP in each direction.
 
+## Dependency and Secret Scanning
+
+A dependency can introduce a vulnerability even when the application code is
+unchanged. Trivy inventories the Cargo, Go, and NuGet dependencies declared by
+the committed source. It checks the same snapshot for credential patterns.
+The workflow runs on pull requests, main pushes, and a weekly schedule.
+
+The dashboard tests use Playwright to control the browser. The npm package manager
+records its version in `tests/dashboard/package-lock.json`. Trivy skips
+development dependencies by default. The `--include-dev-deps` flag in
+[scan.sh](../../tests/security/scan.sh) includes them in the scan.
+Find `test_dashboard_dev_dependency_is_required_and_enforced` in the
+[policy tests](../../tests/security/policy_test.py). Why does it
+remove the dashboard entry? The first assertion on the scan result blocks
+a High advisory. The next check rejects an incomplete report even if all
+four remaining inventories are clean.
+
+Read [the policy](../../tests/security/policy.py) in this order.
+
+```python
+        inventories.add(target)
+```
+
+After validating the inventory's format, package names, and version data,
+the line records the analyzed manifest. A missing inventory fails the
+gate, including when an otherwise valid report contains no results.
+High, Critical, and Unknown advisories block it unless a maintainer approves
+an exact, expiring exception tied to a tracking issue. Every renewal requires
+a new maintainer review. Secret findings block it without exceptions.
+
+On Linux x86-64, use the [runbook](../../docs/ci-runbook.md#dependency-and-secret-scanning)
+to install and run the scanner. Exercise the policy with the following
+command, then inspect the fixture that changes the exception date. Predict
+what happens when the expiry is today. The fixture checks that the gate fails.
+
+```bash
+python3 -B -m unittest discover -s tests/security -p '*_test.py'
+```
+
+If the scan is unavailable, check access to the advisory database. Treat a
+green scan as coverage of the committed snapshot and known advisories.
+
+**Glossary.** Trivy is the scanner. An advisory is a notice of a known
+vulnerability. Cargo, Go modules, and NuGet manage Rust, Go, and .NET
+dependencies. A lockfile records resolved versions. In the excerpt,
+`result` describes one scan target, `Packages` lists its dependencies, and
+`inventories` tracks analyzed targets. `python3` opens Python, `-B` skips
+bytecode files, `-m unittest` runs the test runner, and `discover -s -p`
+selects a starting directory and filename pattern.
+
+The scan on a5733ba blocked two Go advisories and one .NET advisory. Compare the dependency versions below with the original commit. The Go module file selects the network library. The direct NuGet reference sets the cryptography version for both dependency graphs. Run the scan again after restoring both lockfiles. A passing result covers the current advisory database only.
+
+```text
+golang.org/x/net v0.64.0 // indirect
+<PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+```
+
 ## PostgreSQL failover
 
 The [failover runbook](../../docs/postgres-failover.md) measures the database

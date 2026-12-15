@@ -5,8 +5,10 @@ root="/"
 role=""
 source_dir=""
 rollback=0
+legacy_heartbeat=1
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --without-legacy-heartbeat) legacy_heartbeat=0 ;;
         --root)
             [ "$#" -ge 2 ] || { echo "--root requires a directory" >&2; exit 2; }
             root=$2
@@ -23,18 +25,27 @@ while [ "$#" -gt 0 ]; do
             shift
             ;;
         --rollback) rollback=1 ;;
-        *) echo "usage: $0 --role control|node|wireguard|backup [--source-dir DIR|--rollback] [--root DIR]" >&2; exit 2 ;;
+        *) echo "usage: $0 --role control|node|wireguard|backup [--source-dir DIR|--rollback] [--root DIR] [--without-legacy-heartbeat]" >&2; exit 2 ;;
     esac
     shift
 done
 
 case "$role" in
-    control) credential_names=(connection-string heartbeat-token admin-token session-token-secret server.crt server.key lab-ca.crt) ;;
+    control)
+        credential_names=(connection-string admin-token session-token-secret server.crt server.key lab-ca.crt)
+        if [ "$legacy_heartbeat" -eq 1 ]; then
+            credential_names+=(heartbeat-token)
+        fi
+        ;;
     node) credential_names=(lab-ca.crt node.crt node.key) ;;
     wireguard) credential_names=(lab-ca.crt node.crt node.key wireguard.key) ;;
     backup) credential_names=(pgpass) ;;
     *) echo "--role must be control, node, wireguard or backup" >&2; exit 2 ;;
 esac
+if [ "$legacy_heartbeat" -eq 0 ] && { [ "$role" != control ] || [ "$rollback" -eq 1 ]; }; then
+    echo "--without-legacy-heartbeat applies only to new control credential versions" >&2
+    exit 2
+fi
 if [ "$rollback" -eq 1 ]; then
     [ -z "$source_dir" ] || { echo "--rollback cannot be combined with --source-dir" >&2; exit 2; }
 else

@@ -307,3 +307,59 @@ pub(crate) async fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
   queda e recuperação observadas; 32 testes de Rust, 3 de Go, 3 de C#. O
   heartbeat HTTP e o registro em memória são deliberadamente temporários —
   serão substituídos por gRPC e PostgreSQL no marco do plano de controle.
+
+## Prometheus e Grafana
+
+O plano de controle fornece agregados limitados a um coletor autenticado.
+Um nó recente mas degradado, um nó com dado vencido, uma coleta ausente
+e um zero válido têm significados diferentes. O [manual](../../deploy/monitoring/README.md)
+descreve a reprodução do painel e dos alertas.
+
+```csharp
+        var recent = known.Where(node => node.LastSeen >= cutoff).ToArray();
+        var healthy = recent.Where(node => node.EngineHealthy).ToArray();
+```
+
+A primeira linha mantém os nós com heartbeat recente. A segunda seleciona
+aqueles que reportaram um motor saudável. Execute
+`promtool test rules alerts.test.yml`. Verifique se o alerta de coleta
+ausente dispara sem criar uma contagem de nós degradados. Prometheus
+coleta métricas, Grafana as exibe e `promtool` testa regras. Uma medida
+instantânea pode subir ou cair. `cutoff` é o limite de validade do heartbeat.
+
+O exercício de alertas também verifica se os alertas de coleta, banco de
+dados e nós são encerrados após a recuperação do sinal correspondente.
+
+## Migração de heartbeats para NodeChannel
+
+O exercício atual usa o mesmo NodeChannel autenticado que um agente
+implantado. O [manual](../../docs/heartbeat-migration.md) identifica o caso
+HTTP histórico e descreve migração e reversão.
+
+```csharp
+        if (!HeartbeatAuth.Enabled(app.Configuration))
+        {
+            return Task.CompletedTask;
+        }
+```
+
+A primeira linha lê a configuração explícita. O retorno encerra o registro
+do ponto de entrada antes de adicionar a rota. Como exercício, execute
+o teste de contrato HTTP e compare o 404 da rota antiga com o 200 do
+ponto de verificação de vida. HTTP 404 indica recurso inexistente. mTLS é
+segurança mútua de transporte, NodeChannel é o fluxo gRPC autenticado e
+`app.Configuration` contém a configuração.
+
+O laboratório hospedado de NodeChannel verifica a telemetria, a recuperação
+após a interrupção do fluxo e a expiração local das sessões durante o reinício
+do agente.
+
+Na raiz do repositório, execute os [testes do contrato HTTP](../../control-dotnet/VpnControl.Tests/HttpContractTests.cs).
+O executor de testes do .NET usa `--filter` para selecionar os testes cujo
+nome completo contém `HttpContractTests`. Compare a falta de token (401)
+com a rota desativada (404). Só o primeiro caso chega à verificação do token.
+Desativar a rota não remove a exigência da credencial na unidade do systemd.
+
+```bash
+dotnet test control-dotnet/VpnControl.Tests --filter HttpContractTests
+```
