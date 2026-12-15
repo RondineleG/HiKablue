@@ -114,3 +114,61 @@ Ejecuta los modos aislados dividido, completo y OIDC firmado antes de probar la 
 Lee el [registro de aceptación](../../docs/wireguard-network-acceptance.md). Como ejercicio, elige la dirección del servicio y el destino UDP externo del plan autorizado. Con el túnel dividido, compara las interfaces que muestra `ip -4 route get ADDRESS` con la referencia. La primera debe usar el túnel y la segunda la red subyacente. El comando solicita al núcleo que resuelva una ruta IPv4. OIDC es OpenID Connect, la capa de identidad de la prueba con tokens firmados.
 
 La matriz aislada alojada superó luego los tres modos. El túnel completo midió 37 ms de recuperación HTTP tras itinerancia y 33,5 Mbit/s de TCP en cada dirección.
+
+## Análisis de dependencias y secretos
+
+Una dependencia puede introducir una vulnerabilidad aunque el código de la
+aplicación permanezca igual. Trivy inventaría las dependencias de Cargo, Go y
+NuGet declaradas en el estado confirmado del repositorio. Busca patrones de
+credenciales en ese mismo estado. El flujo se ejecuta en solicitudes de
+cambio, cambios en main y semanalmente.
+
+Las pruebas del panel usan Playwright en el navegador. El gestor de paquetes
+npm registra su versión en `tests/dashboard/package-lock.json`. Trivy omite
+las dependencias de desarrollo de forma predeterminada. La opción
+`--include-dev-deps` de [scan.sh](../../tests/security/scan.sh) las incluye.
+Busca `test_dashboard_dev_dependency_is_required_and_enforced` en las
+[pruebas de la política](../../tests/security/policy_test.py). ¿Por qué se
+elimina la entrada del panel? La primera comprobación del resultado
+bloquea un aviso de gravedad alta. La siguiente rechaza un informe incompleto
+aunque los otros cuatro inventarios estén limpios.
+
+Lee [la política](../../tests/security/policy.py) en este orden.
+
+```python
+        inventories.add(target)
+```
+
+Tras validar el formato del inventario, los nombres y las versiones de los
+paquetes, la línea registra el manifiesto analizado. Un inventario ausente
+bloquea el control, incluso si el informe es válido. Los avisos altos, críticos
+y sin gravedad conocida lo bloquean salvo excepción exacta, con vencimiento
+y vinculada a una incidencia. Cada renovación exige una nueva revisión del
+mantenedor. Los hallazgos de secretos siempre lo bloquean.
+
+En Linux x86-64, sigue el [manual](../../docs/ci-runbook.md#dependency-and-secret-scanning)
+para instalar y ejecutar el analizador. Prueba la política con este comando
+y lee la prueba que cambia la fecha de la excepción. Predice qué sucede
+cuando vence hoy. La prueba comprueba que el control falla.
+
+```bash
+python3 -B -m unittest discover -s tests/security -p '*_test.py'
+```
+
+Si el análisis falla, revisa el acceso a la base de avisos. Un resultado
+satisfactorio cubre el estado confirmado y las vulnerabilidades conocidas.
+
+**Glosario.** Trivy es el analizador. Un aviso describe una vulnerabilidad
+conocida. Cargo, los módulos de Go y NuGet gestionan dependencias de Rust,
+Go y .NET. Un archivo de bloqueo registra las versiones resueltas.
+`result` describe el objetivo, `Packages` enumera sus dependencias e
+`inventories` registra los objetivos analizados. `python3` abre Python,
+`-B` omite los archivos de bytecode, `-m unittest` ejecuta las pruebas y
+`discover -s -p` selecciona el directorio inicial y el patrón de nombres.
+
+El análisis de a5733ba bloqueó dos avisos de Go y uno de .NET. Compara las versiones siguientes con el cambio original. El archivo de módulos de Go selecciona la biblioteca de red. La referencia directa de NuGet fija la versión de criptografía para ambos grafos. Repite el análisis tras restaurar los dos archivos de bloqueo. El resultado solo cubre la base de avisos actual.
+
+```text
+golang.org/x/net v0.64.0 // indirect
+<PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+```
