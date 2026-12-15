@@ -760,3 +760,18 @@ repositório, o fluxo e a revisão esperados.
 A verificação do pacote confirma que o CycloneDX inclui os nomes e as versões
 de todas as dependências fixadas do Cargo, Go, dos dois projetos NuGet
 e da prova do painel.
+
+### Testar a promoção com replicação contínua
+Leia a [função de promoção](../../tests/lab/application-failover.sh).
+
+```bash
+    lsn=$(psql_lab 'SELECT pg_current_wal_flush_lsn()')
+```
+
+O shell guarda a posição persistida do registro antecipado de escrita
+(WAL) em `lsn`, um número de sequência. A réplica precisa reproduzir essa
+posição antes da parada do primário. Execute
+`bash tests/lab/session-e2e.sh --database-failover` no ambiente isolado.
+Compare os tempos. A escrita confirmada precede a verificação do HTTP do
+cliente. O [guia](../../docs/postgres-failover.md#streaming-application-handoff)
+detalha a auditoria e a concessão de endereço.

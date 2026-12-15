@@ -77,3 +77,24 @@ restored audit record, session, lease and acknowledged outbox command with
 their pre-backup state. It also confirmed that two later sessions were
 absent. These checks cover logical restore. Measuring service handoff to a
 promoted streaming replica remains open in [#40](https://github.com/RondineleG/HiKablue/issues/40).
+
+## Streaming application handoff
+
+On the same isolated Linux runner as the [session lab](../tests/lab/session-e2e.md),
+run `bash tests/lab/session-e2e.sh --database-failover`. The test runs two
+private PostgreSQL clusters on loopback with disposable credentials. It
+streams changes made after the base backup, waits for the standby to replay
+the selected WAL position, stops the old writer immediately and fences its
+directory. A reachable old writer or a readiness response other than 503
+aborts promotion. The test switches the service to the promoted port and
+reconnects the agent with the original client and exit engine still running.
+
+The two clocks start at the stop request. The first ends after a verified
+SQL commit, the second after control readiness, node registration, session
+authorization, lease continuity and a successful HTTP body check. The latter
+is a validation interval, not a measurement of continuous packet loss.
+Compare the audited revocation and active lease before and after promotion.
+A caught-up replica cannot establish a general zero-loss guarantee. Keep
+the lagged database test and the logical restore test as separate cases.
+The disposable directory is removed on exit. Never point this lab at a
+running deployment.
