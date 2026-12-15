@@ -135,3 +135,17 @@ Run the split, full, and signed OIDC lab modes before testing the target topolog
 Read the [acceptance record](../../docs/wireguard-network-acceptance.md). For the exercise, pick the test-service address and the outer UDP endpoint from your approved plan. On a split tunnel, compare the devices printed by `ip -4 route get ADDRESS` with the baseline. The first should use the tunnel and the second the underlay. The command asks the kernel to resolve one IPv4 route. OIDC is OpenID Connect, the identity layer used in the signed-token lab.
 
 The hosted isolated matrix later passed all three modes. Its full-tunnel run measured 37 ms HTTP recovery after roaming and 33.5 Mbit/s TCP in each direction.
+
+### Check both clients
+Read the [HTTP sampler](../../tests/lab/http-samples.py).
+
+```python
+        p95 = samples[ceil(0.95 * len(samples)) - 1]
+```
+
+The sorted list contains successful probes. The ceiling function rounds
+the rank up and subtracting one converts it to a zero-based index.
+With 30 successes, which sample gives the 95th percentile (p95)?
+Check that the result is the 29th. Compare the two client reports in the
+[isolated lab](../../docs/wireguard-network-acceptance.md#bounded-sample-window-in-network-namespaces).
+Even one failed probe fails the run.

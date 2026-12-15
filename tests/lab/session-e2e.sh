@@ -848,6 +848,18 @@ if [ "$MODE" = wireguard ]; then
         full_verify_roaming
         full_verify_mtu
     fi
+    # Run only against the private HTTP fixture after both route checks.
+    if [ "$WG_OIDC" = 0 ]; then
+        log "measure client A and B HTTP responses on the isolated service"
+        lab_as_root ip netns exec "$NS_A" python3 tests/lab/http-samples.py >"$RUN_DIR/a.samples" &
+        sample_a=$!
+        failed_samples=0
+        lab_as_root ip netns exec "$NS_B" python3 tests/lab/http-samples.py >"$RUN_DIR/b.samples" || failed_samples=1
+        wait "$sample_a" || failed_samples=1
+        sed 's/^/Client A: /' "$RUN_DIR/a.samples"
+        sed 's/^/Client B: /' "$RUN_DIR/b.samples"
+        [ "$failed_samples" = 0 ] || fail "one or more client HTTP samples failed"
+    fi
     verify_wireguard_override
     if [ "$WG_FULL" = 1 ]; then
         full_verify_backend_refresh
