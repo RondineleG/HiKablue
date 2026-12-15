@@ -152,3 +152,10 @@ dependencies. A lockfile records resolved versions. In the excerpt,
 `inventories` tracks analyzed targets. `python3` opens Python, `-B` skips
 bytecode files, `-m unittest` runs the test runner, and `discover -s -p`
 selects a starting directory and filename pattern.
+
+The scan on a5733ba blocked two Go advisories and one .NET advisory. Compare the dependency versions below with the original commit. The Go module file selects the network library. The direct NuGet reference sets the cryptography version for both dependency graphs. Run the scan again after restoring both lockfiles. A passing result covers the current advisory database only.
+
+```text
+golang.org/x/net v0.64.0 // indirect
+<PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+```

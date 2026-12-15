@@ -155,3 +155,10 @@ Go y .NET. Un archivo de bloqueo registra las versiones resueltas.
 `inventories` registra los objetivos analizados. `python3` abre Python,
 `-B` omite los archivos de bytecode, `-m unittest` ejecuta las pruebas y
 `discover -s -p` selecciona el directorio inicial y el patrón de nombres.
+
+El análisis de a5733ba bloqueó dos avisos de Go y uno de .NET. Compara las versiones siguientes con el cambio original. El archivo de módulos de Go selecciona la biblioteca de red. La referencia directa de NuGet fija la versión de criptografía para ambos grafos. Repite el análisis tras restaurar los dos archivos de bloqueo. El resultado solo cubre la base de avisos actual.
+
+```text
+golang.org/x/net v0.64.0 // indirect
+<PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+```
