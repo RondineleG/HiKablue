@@ -116,6 +116,20 @@ usuarios. `DELETE` mueve la sesión a `revoking` y encola `RevokePeer`. La
 liberación normal espera un `CommandAck` que confirme la eliminación. Las
 respuestas de sesión llevan `no-store`.
 
+## Acceso de servicio a las sesiones
+
+Un orquestador puede usar un token de corta duración con el permiso `vpn.sessions.automation`. Configura una concesión para el sujeto de servicio del emisor, un nodo WireGuard y un límite de duración. El plano de control calcula un hash del emisor, el sujeto y el nodo para identificar al propietario de estas sesiones. El orquestador envía una clave pública y conserva la privada en el entorno de ejecución.
+
+```csharp
+internal bool Allows(CreateSessionRequest request) =>
+    string.Equals(request.NodeId, NodeId, StringComparison.Ordinal) && request.Transport == "wireguard"
+    && request.TtlSeconds is > 0 && request.TtlSeconds <= MaxTtlSeconds;
+```
+
+`Allows` evalúa la sesión solicitada. `Ordinal` compara de forma exacta el identificador del nodo, y la condición de transporte limita la operación a WireGuard. `TtlSeconds` expresa el tiempo de vida solicitado en segundos. La última línea exige un valor positivo dentro de `MaxTtlSeconds`, el límite del operador. `Idempotency-Key` identifica la solicitud aprobada en los reintentos. El token de sesión y el token de servicio reservan la lectura y la revocación a su propietario. La confirmación de eliminación del nodo libera la concesión de IP.
+
+Ejecuta `tests/lab/session-e2e.sh --wireguard-oidc` en el laboratorio aislado. OIDC significa OpenID Connect. El ejercicio usa el punto de descubrimiento HTTPS para obtener las claves públicas de firma del emisor de pruebas. Busca el sondeo HTTP exitoso de la sesión de servicio y la revocación posterior. Los reintentos y la liberación tras la confirmación corresponden a dos etapas que puedes verificar en `SessionHttpTests` y en el laboratorio. [Configuración y recuperación de la concesión](../../docs/session-automation.md)
+
 ## El bucle se cierra: `NodeChannel`
 
 Con la persistencia en su lugar, la fase 3 conectó el stream que el

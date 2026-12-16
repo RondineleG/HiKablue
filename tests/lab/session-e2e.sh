@@ -747,6 +747,7 @@ echo "  OBSERVED: direct path is inaccessible"
 
 if [ "$WG_OIDC" = 1 ]; then
     verify_wireguard_oidc
+    verify_wireguard_automation
     exit 0
 fi
 

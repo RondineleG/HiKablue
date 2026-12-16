@@ -1,8 +1,6 @@
 using System.Globalization;
 using System.Security.Claims;
-using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.IdentityModel.Tokens;
 
 namespace VpnControl.Security;
 
@@ -54,7 +52,8 @@ internal static class AdminAuth
         }
 
         var principal = await VerifiedPrincipalAsync(http);
-        if (principal is null || Identity(principal) is not { } actor)
+        if (principal is null || Identity(principal) is not { } actor
+            || SessionAutomationGrant.Read(config).ContainsKey(actor.Subject))
         {
             return null;
         }
@@ -69,7 +68,7 @@ internal static class AdminAuth
         };
         var roleClaim = config[Prefix + "RoleClaim"]!;
         var roles = principal.FindAll(roleClaim).ToArray();
-        return scopes?.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        return scopes is not null && !SessionAutomationGrant.IsAutomationScope(scopes) && scopes.Split(' ', StringSplitOptions.RemoveEmptyEntries)
                    .Contains(config[Prefix + "Scope"], StringComparer.Ordinal) == true &&
                roles.All(claim => claim.ValueType == ClaimValueTypes.String && IsClaimValue(claim.Value, 128)) &&
                roles.Select(claim => claim.Value).Distinct(StringComparer.Ordinal).Count() == roles.Length &&
@@ -90,7 +89,7 @@ internal static class AdminAuth
     {
         var authentication = await http.AuthenticateAsync(SessionIdentity.Scheme);
         return authentication.Succeeded && authentication.Properties?.ExpiresUtc > DateTimeOffset.UtcNow &&
-               HasUniqueTokenClaims(http.Request)
+               SessionIdentity.HasUniqueTokenClaims(http.Request)
             ? authentication.Principal : null;
     }
 
@@ -99,30 +98,6 @@ internal static class AdminAuth
         var subject = SingleString(principal.FindAll("sub"), 256);
         var issuer = SingleString(principal.FindAll("iss"), 512);
         return subject is not null && issuer is not null ? new AdminActor(issuer, subject, "unassigned") : null;
-    }
-
-    private static bool HasUniqueTokenClaims(HttpRequest request)
-    {
-        // Inspect the verified JWT's payload because the token parser can coalesce claim names.
-        var authorization = request.Headers.Authorization;
-        if (authorization.Count != 1 || authorization[0] is not { } header ||
-            !header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ||
-            header["Bearer ".Length..].Trim().Split('.') is not [_, var payload, _])
-        {
-            return false;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(Base64UrlEncoder.DecodeBytes(payload));
-            var names = new HashSet<string>(StringComparer.Ordinal);
-            return document.RootElement.ValueKind == JsonValueKind.Object &&
-                   document.RootElement.EnumerateObject().All(claim => names.Add(claim.Name));
-        }
-        catch (Exception exception) when (exception is FormatException or JsonException)
-        {
-            return false;
-        }
     }
 
     private static DateTimeOffset? Cutoff(IConfiguration config) =>

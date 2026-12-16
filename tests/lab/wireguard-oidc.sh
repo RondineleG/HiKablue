@@ -12,6 +12,9 @@ start_oidc_issuer() {
     export VpnControl__UserAuthentication__Audience=hikablue-api
     export VpnControl__UserAuthentication__RequiredScope=vpn.sessions
     control_settings+=("VpnControl__NodePools__exit-node=10.80.1.0/24")
+    control_settings+=("VpnControl__SessionAutomation__Grants__review__Subject=norand-lab-service"
+        "VpnControl__SessionAutomation__Grants__review__NodeId=exit-node"
+        "VpnControl__SessionAutomation__Grants__review__MaxTtlSeconds=120")
 }
 
 stop_oidc_issuer() {
@@ -55,4 +58,31 @@ verify_wireguard_oidc() {
         fail "the CLI created a second session during bearer renewal"
     stop_root_owned_pid "$manager" TERM || fail "the authenticated client did not stop"
     echo "session-e2e (wireguard-oidc): PASS — signed device login, bearer rotation, and HTTP after original expiry"
+}
+
+verify_wireguard_automation() {
+    local id manager ca="$RUN_DIR/pki/ca/ca.crt" info="$RUN_DIR/automation-session.json"
+    log "exercise a bounded service session and revoke its WireGuard peer"
+    lab_as_root sh -c 'echo "$$" >"$1"; shift; exec "$@"' sh "$RUN_DIR/automation-manager.pid" \
+        "$VPN_CLI" --control-url "$CTRL_URL" --node-id exit-node --ca-cert "$ca" \
+        --access-token-file "$RUN_DIR/automation-token" --remote 192.168.50.1:51820 --ttl-seconds 60 \
+        --wireguard-route 10.80.1.100/32 --netns "$NS_B" --state-dir "$RUN_DIR/automation-state" \
+        --session-info "$info" >"$RUN_DIR/automation.log" 2>&1 &
+    wait_for_tenths 50 test -s "$RUN_DIR/automation-manager.pid" || fail "the automation client did not start"
+    manager=$(lab_as_root cat "$RUN_DIR/automation-manager.pid")
+    lab_register_root_pid "$manager" "$RUN_DIR"
+    wait_for 20 test -s "$info" || { tail -20 "$RUN_DIR/automation.log" >&2; fail "automation did not create a session"; }
+    wait_for 15 curl_client "$NS_B" || fail "the automation tunnel did not carry HTTP"
+    id=$(client_info_field "$info" '.sessionId')
+    [ "$(psql_lab "select count(*) from sessions where session_id = '$id' and node_id = 'exit-node'
+        and owner_subject like 'automation:%' and status = 'Active'
+        and expires_at - created_at <= interval '120 seconds'")" = 1 ] || fail "automation session exceeded the service grant"
+    stop_root_owned_pid "$manager" TERM || fail "automation client did not stop"
+    automation_revoked() {
+        [ "$(psql_lab "select status from sessions where session_id = '$id' and expires_at > now()")" = Revoked ] &&
+            [ "$(lease_count "$id")" = 0 ]
+    }
+    wait_for 20 automation_revoked || fail "the automation peer removal was not acknowledged"
+    if curl_client "$NS_B" >/dev/null; then fail "HTTP continued after automation revocation"; fi
+    echo "session-e2e (wireguard-automation): PASS — signed service scope, authorized node, HTTP, and confirmed revocation"
 }

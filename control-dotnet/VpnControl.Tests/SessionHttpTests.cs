@@ -31,7 +31,15 @@ public sealed class SessionHttpTests : IAsyncLifetime
 {
     private const string AdminToken = "admin-token";
     private readonly PostgreSqlContainer _pg =
-        new PostgreSqlBuilder("postgres:16-alpine").Build();
+        new PostgreSqlBuilder("postgres:16-alpine")
+            .WithCreateParameterModifier(parameters =>
+            {
+                if (parameters.HostConfig?.PortBindings is { } ports)
+                {
+                    foreach (var binding in ports.Values.SelectMany(bindings => bindings))
+                        binding.HostIP = "127.0.0.1";
+                }
+            }).Build();
     private WebApplicationFactory<Program> _factory = null!;
     private HttpClient _client = null!;
 
@@ -364,6 +372,134 @@ public sealed class SessionHttpTests : IAsyncLifetime
         ownerRead.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token("alice"));
         using var visible = await client.SendAsync(ownerRead);
         Assert.Equal(HttpStatusCode.OK, visible.StatusCode);
+    }
+
+    [Fact]
+    public async Task AutomationSessionsRequireShortLivedIdentityAndAnExplicitNodeGrant()
+    {
+        const string issuer = "https://issuer.example.test";
+        const string audience = "hikablue-api";
+        const string automationScope = "vpn.sessions.automation";
+        const string subject = "norand-review-service";
+        const string otherSubject = "norand-other-service";
+        const string idempotencyKey = "review-approval";
+        using var rsa = RSA.Create(2048);
+        var key = new RsaSecurityKey(rsa) { KeyId = "automation-signing-key" };
+        var oidc = new OidcFixture(issuer, key);
+        using var factory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["VpnControl:UserAuthentication:Enabled"] = "true",
+                ["VpnControl:UserAuthentication:Authority"] = issuer,
+                ["VpnControl:UserAuthentication:Audience"] = audience,
+                ["VpnControl:UserAuthentication:RequiredScope"] = "vpn.sessions",
+                ["VpnControl:AdminAuthentication:Mode"] = "Oidc",
+                ["VpnControl:AdminAuthentication:Scope"] = "vpn.admin",
+                ["VpnControl:AdminAuthentication:RoleClaim"] = "roles",
+                ["VpnControl:SessionAutomation:Grants:review:Subject"] = subject,
+                ["VpnControl:SessionAutomation:Grants:review:NodeId"] = "review-edge",
+                ["VpnControl:SessionAutomation:Grants:review:MaxTtlSeconds"] = "120",
+                ["VpnControl:SessionAutomation:Grants:other:Subject"] = otherSubject,
+                ["VpnControl:SessionAutomation:Grants:other:NodeId"] = "other-edge",
+                ["VpnControl:SessionAutomation:Grants:other:MaxTtlSeconds"] = "60",
+                ["VpnControl:NodePools:review-edge"] = "10.77.30.0/24"
+            }));
+            builder.ConfigureServices(services => services.Configure<JwtBearerOptions>(
+                "SessionAccessToken", options => options.BackchannelHttpHandler = oidc));
+        });
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        using var scope = factory.Services.CreateScope();
+        var channel = ActivatorUtilities.CreateInstance<NodeChannelService>(scope.ServiceProvider);
+        using var closed = new CancellationTokenSource();
+        await channel.OnRegisterAsync("review-edge", new NodeRegister
+        {
+            NodeId = "review-edge", BackendInstanceId = "review-backend",
+            Wireguard = new WireGuardEndpoint
+            {
+                Endpoint = "192.0.2.20:51820", TunnelCidr = "10.77.30.1/24",
+                PublicKey = Convert.ToBase64String(Enumerable.Repeat((byte)7, 32).ToArray())
+            }
+        }, default);
+        scope.ServiceProvider.GetRequiredService<NodeStreamRegistry>()
+            .Attach("review-edge", "review-backend", new SnapshotWriter(), closed);
+
+        string Token(string owner = subject, string requestedScope = automationScope, int lifetimeSeconds = 180,
+            int ageSeconds = 2, string tokenAudience = audience, string? role = null)
+        {
+            var issuedAt = DateTimeOffset.UtcNow.AddSeconds(-ageSeconds);
+            List<Claim> claims = [new("sub", owner), new("scope", requestedScope),
+                new("iat", issuedAt.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture), ClaimValueTypes.Integer64)];
+            if (role is not null)
+                claims.Add(new Claim("roles", role));
+            return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(issuer, tokenAudience, claims,
+                issuedAt.UtcDateTime, issuedAt.AddSeconds(lifetimeSeconds).UtcDateTime,
+                new SigningCredentials(key, SecurityAlgorithms.RsaSha256)));
+        }
+
+        async Task<HttpResponseMessage> CallAsync(HttpMethod method, string path, string bearer, object? body = null,
+            string? requestKey = null, string? sessionToken = null)
+        {
+            using var request = Req(method, path, subject: subject, body: body, idempotencyKey: requestKey, sessionToken: sessionToken);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+            return await client.SendAsync(request);
+        }
+
+        static object Request(string? nodeId = "review-edge", int? ttlSeconds = 60, string transport = "wireguard") => new
+        {
+            nodeId, ttlSeconds, transport, peerPublicKey = Convert.ToBase64String(Enumerable.Repeat((byte)9, 32).ToArray())
+        };
+
+        foreach (var invalid in new[] { Token(owner: "unregistered"), Token(requestedScope: "vpn.sessions"),
+                     Token(requestedScope: "vpn.sessions.automation vpn.sessions"), Token(lifetimeSeconds: 601),
+                     Token(lifetimeSeconds: 20, ageSeconds: 25), Token(tokenAudience: "other-api") })
+        {
+            using var denied = await CallAsync(HttpMethod.Post, "/v1/sessions", invalid, Request(), idempotencyKey);
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        }
+
+        var serviceToken = Token();
+        using var insecureClient = factory.CreateClient();
+        using var insecureRequest = Req(HttpMethod.Post, "/v1/sessions", body: Request(), idempotencyKey: idempotencyKey);
+        insecureRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", serviceToken);
+        using var insecureResponse = await insecureClient.SendAsync(insecureRequest);
+        Assert.Equal(HttpStatusCode.Unauthorized, insecureResponse.StatusCode);
+        using var blockedAdmin = await CallAsync(HttpMethod.Get, "/v1/nodes",
+            Token(requestedScope: "vpn.admin", role: "vpn-operations-reader"));
+        Assert.Equal(HttpStatusCode.Unauthorized, blockedAdmin.StatusCode);
+        foreach (var body in new[] { Request(nodeId: "other-edge"), Request(nodeId: null),
+                     Request(ttlSeconds: 121), Request(ttlSeconds: null), Request(transport: "lab") })
+        {
+            using var denied = await CallAsync(HttpMethod.Post, "/v1/sessions", serviceToken, body, idempotencyKey);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+        using var missingKey = await CallAsync(HttpMethod.Post, "/v1/sessions", serviceToken, Request());
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, missingKey.StatusCode);
+
+        using var created = await CallAsync(HttpMethod.Post, "/v1/sessions", serviceToken, Request(), idempotencyKey);
+        Assert.Equal(HttpStatusCode.Accepted, created.StatusCode);
+        using var receipt = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        var data = receipt.RootElement.GetProperty("data");
+        var sessionId = data.GetProperty("sessionId").GetGuid();
+        var sessionToken = data.GetProperty("sessionToken").GetString();
+        var path = $"/v1/sessions/{sessionId}";
+        using var replay = await CallAsync(HttpMethod.Post, "/v1/sessions", serviceToken, Request(), idempotencyKey);
+        Assert.Equal(HttpStatusCode.Accepted, replay.StatusCode);
+        using var replayReceipt = JsonDocument.Parse(await replay.Content.ReadAsStringAsync());
+        Assert.Equal(sessionId, replayReceipt.RootElement.GetProperty("data").GetProperty("sessionId").GetGuid());
+        var database = scope.ServiceProvider.GetRequiredService<ControlDbContext>();
+        var session = await database.Sessions.SingleAsync();
+        Assert.StartsWith("automation:", session.OwnerSubject);
+        Assert.Equal("review-edge", session.NodeId);
+
+        using var foreignRead = await CallAsync(HttpMethod.Get, path, Token(owner: otherSubject), sessionToken: sessionToken);
+        Assert.Equal(HttpStatusCode.NotFound, foreignRead.StatusCode);
+        using var foreignRevoke = await CallAsync(HttpMethod.Delete, path, Token(owner: otherSubject), sessionToken: sessionToken);
+        Assert.Equal(HttpStatusCode.NotFound, foreignRevoke.StatusCode);
+        using var ownerRead = await CallAsync(HttpMethod.Get, path, Token(), sessionToken: sessionToken);
+        Assert.Equal(HttpStatusCode.OK, ownerRead.StatusCode);
+        using var ownerRevoke = await CallAsync(HttpMethod.Delete, path, Token(), sessionToken: sessionToken);
+        Assert.Equal(HttpStatusCode.Accepted, ownerRevoke.StatusCode);
     }
 
     [Fact]

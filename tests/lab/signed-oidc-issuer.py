@@ -17,13 +17,13 @@ def encoded(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def signed_access_token(issuer, key, now, ttl):
+def signed_access_token(issuer, key, now, ttl, subject="device-user", scope="vpn.sessions"):
     header = {"alg": "RS256", "kid": "lab", "typ": "JWT"}
     claims = {
         "iss": issuer,
         "aud": "hikablue-api",
-        "sub": "device-user",
-        "scope": "vpn.sessions",
+        "sub": subject,
+        "scope": scope,
         "iat": now,
         "nbf": now,
         "exp": now + ttl,
@@ -110,6 +110,10 @@ def run(directory):
             "n": encoded(modulus), "e": encoded(b"\x01\x00\x01"),
         }
         server.directory = directory
+        automation_token = directory / "automation-token"
+        automation_token.touch(mode=0o600, exist_ok=False)
+        automation_token.write_text(signed_access_token(server.issuer, key, int(time.time()), 300,
+                                                       "norand-lab-service", "vpn.sessions.automation"))
         (directory / "issuer").write_text(server.issuer)
         server.serve_forever()
 

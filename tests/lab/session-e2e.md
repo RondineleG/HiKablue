@@ -159,7 +159,10 @@ tests/lab/session-e2e.sh --two-cli
 tests/lab/session-e2e.sh --wireguard
 tests/lab/session-e2e.sh --wireguard-forwarding
 tests/lab/session-e2e.sh --wireguard-full
+tests/lab/session-e2e.sh --wireguard-oidc
 ```
+
+The signed issuer exercise checks device bearer renewal and a scoped service bearer. For the service session, the client must connect to the authorized node and carry HTTP through WireGuard. The final check waits for removal acknowledgment, checks that the lease was released, and probes HTTP after the session is revoked. [Service grant configuration](../../docs/session-automation.md)
 
 From the repository root:
 

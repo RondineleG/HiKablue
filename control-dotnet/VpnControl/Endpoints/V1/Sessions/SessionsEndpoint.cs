@@ -30,6 +30,7 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
             .WithSummary("Create a VPN session")
             .Produces(StatusCodes.Status202Accepted)
             .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status409Conflict)
             .Produces(StatusCodes.Status422UnprocessableEntity)
             .Produces(StatusCodes.Status429TooManyRequests)
@@ -56,13 +57,23 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
         [FromServices] ILoggerFactory loggerFactory)
     {
         http.Response.Headers.CacheControl = "no-store";
-        var subject = await SessionIdentity.ResolveAsync(http, configuration);
-        if (subject is null)
+        var caller = await SessionIdentity.ResolveAsync(http, configuration);
+        if (caller is null)
         {
             return Unauthorized();
         }
-        var command = new CreateSessionCommand(body ?? new CreateSessionRequest(), subject,
-            http.Request.Headers[IdempotencyHeader].ToString() is { Length: > 0 } key ? key : null);
+        var request = body ?? new CreateSessionRequest();
+        var idempotencyHeader = http.Request.Headers[IdempotencyHeader];
+        var key = idempotencyHeader.ToString();
+        if (caller.Automation is { } grant)
+        {
+            if (!grant.Allows(request))
+                return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "Session outside the service grant");
+            if (idempotencyHeader.Count != 1 || string.IsNullOrWhiteSpace(key) || key.Length > 256)
+                return Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "Idempotency-Key is required");
+            key = SessionAutomationGrant.GetIdempotencyKey(caller.Subject, key);
+        }
+        var command = new CreateSessionCommand(request, caller.Subject, key.Length > 0 ? key : null);
         return await HandleUseCaseAsync(useCase, command,
             result => Results.Accepted(uri: result.Data?.StatusUrl,
                 value: CreateApiResponse(result, StatusCodes.Status202Accepted, includeData: true)),
@@ -80,12 +91,12 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
         http.Response.Headers.CacheControl = "no-store";
         var sessionToken = http.Request.Headers[SessionTokenHeader].ToString();
         var admin = await AdminAuth.ResolveAsync(http, configuration, AdminCapability.Read) is not null;
-        var subject = admin ? "" : await SessionIdentity.ResolveAsync(http, configuration);
-        if (subject is null || (!admin && string.IsNullOrWhiteSpace(sessionToken)))
+        var caller = admin ? null : await SessionIdentity.ResolveAsync(http, configuration);
+        if (!admin && (caller is null || string.IsNullOrWhiteSpace(sessionToken)))
         {
             return Unauthorized();
         }
-        return await HandleUseCase(useCase, new GetSessionQuery(id, subject, admin, sessionToken),
+        return await HandleUseCase(useCase, new GetSessionQuery(id, caller?.Subject ?? "", admin, sessionToken),
             loggerFactory.CreateLogger<SessionsEndpoint>(), http.RequestAborted);
     }
 
@@ -100,14 +111,14 @@ public sealed class SessionsEndpoint : BaseEndPoint<Node>, IEndpointAsync
         var sessionToken = http.Request.Headers[SessionTokenHeader].ToString();
         var actor = await AdminAuth.ResolveAsync(http, configuration, AdminCapability.Revoke, oidcMutationAudited: true);
         var admin = actor is not null;
-        var subject = admin ? "" : await SessionIdentity.ResolveAsync(http, configuration);
-        if (subject is null || (!admin && string.IsNullOrWhiteSpace(sessionToken)))
+        var caller = admin ? null : await SessionIdentity.ResolveAsync(http, configuration);
+        if (!admin && (caller is null || string.IsNullOrWhiteSpace(sessionToken)))
         {
             await AdminAudit.DeniedAsync(http, "session_revoke", id, "authorization");
             return Unauthorized();
         }
         var audit = actor is null ? null : new AdminAuditContext(actor, AdminAudit.CorrelationId());
-        var result = await HandleUseCaseAsync(useCase, new GetSessionQuery(id, subject, admin, sessionToken, audit),
+        var result = await HandleUseCaseAsync(useCase, new GetSessionQuery(id, caller?.Subject ?? "", admin, sessionToken, audit),
             result => Results.Accepted(uri: result.Data?.StatusUrl,
                 value: CreateApiResponse(result, StatusCodes.Status202Accepted, includeData: true)),
             "Session revocation failed",

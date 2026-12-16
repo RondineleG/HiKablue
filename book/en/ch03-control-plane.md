@@ -113,6 +113,20 @@ only the lab ownership label until real user authentication arrives.
 release path waits for a matching `CommandAck` confirming removal. Session
 responses are `no-store`.
 
+## Service access to sessions
+
+An orchestrator can use a short-lived bearer scoped to `vpn.sessions.automation`. Configure a grant for the issuer's service subject and one WireGuard node, plus a lifetime ceiling. The control plane hashes the issuer, subject and node to identify the owner of that service's sessions. The orchestrator sends a public key and keeps the private key on the runner.
+
+```csharp
+internal bool Allows(CreateSessionRequest request) =>
+    string.Equals(request.NodeId, NodeId, StringComparison.Ordinal) && request.Transport == "wireguard"
+    && request.TtlSeconds is > 0 && request.TtlSeconds <= MaxTtlSeconds;
+```
+
+`Allows` evaluates the requested session. `Ordinal` matches the pinned node identifier exactly and the transport check limits the operation to WireGuard. `TtlSeconds` is the requested time to live in seconds. The last line requires a positive duration within `MaxTtlSeconds`, the operator's ceiling. `Idempotency-Key` identifies the approved request across retries. A session token plus the service bearer scopes reads and revocation to its owner. A removal acknowledgment from the node releases the lease.
+
+Run `tests/lab/session-e2e.sh --wireguard-oidc` in the isolated lab. OIDC stands for OpenID Connect. The exercise uses its HTTPS discovery endpoint to find the test issuer's public signing keys. Find the service session's successful HTTP probe and the later revocation. The unchanged lease during retries and the release after acknowledgment are two different stages you can check in `SessionHttpTests` and the lab. [Service grant setup and recovery](../../docs/session-automation.md)
+
 ## The loop closes: `NodeChannel`
 
 With persistence in place, the phase-3 change set wired the stream the

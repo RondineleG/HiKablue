@@ -119,6 +119,20 @@ move a sessão para `revoking` e enfileira `RevokePeer`. A liberação normal
 aguarda um `CommandAck` que confirme a remoção. Respostas de sessão levam
 `no-store`.
 
+## Acesso de serviço às sessões
+
+Um orquestrador pode usar um token de curta duração com o escopo `vpn.sessions.automation`. Configure uma concessão para o sujeito de serviço do emissor, um nó WireGuard e um limite de duração. O plano de controle calcula um hash do emissor, do sujeito e do nó para identificar o titular das sessões de serviço. O orquestrador envia uma chave pública e guarda a privada no ambiente de execução.
+
+```csharp
+internal bool Allows(CreateSessionRequest request) =>
+    string.Equals(request.NodeId, NodeId, StringComparison.Ordinal) && request.Transport == "wireguard"
+    && request.TtlSeconds is > 0 && request.TtlSeconds <= MaxTtlSeconds;
+```
+
+`Allows` avalia a sessão solicitada. `Ordinal` compara exatamente o identificador do nó, e a condição do transporte restringe a operação ao WireGuard. `TtlSeconds` indica o tempo de vida solicitado em segundos. A última linha exige um valor positivo dentro de `MaxTtlSeconds`, o limite definido pelo operador. `Idempotency-Key` identifica a solicitação aprovada nos reenvios. O token de sessão e o token de serviço restringem leitura e revogação ao titular. A confirmação de remoção do nó libera a reserva do endereço IP.
+
+Execute `tests/lab/session-e2e.sh --wireguard-oidc` no laboratório isolado. OIDC significa OpenID Connect. O ensaio usa a descoberta por HTTPS para obter as chaves públicas de assinatura do emissor de teste. Encontre a sondagem HTTP bem-sucedida da sessão de serviço e a revogação posterior. O reenvio e a liberação após a confirmação são duas etapas que podem ser conferidas em `SessionHttpTests` e no laboratório. [Configuração e recuperação da concessão](../../docs/session-automation.md)
+
 ## O loop se fecha: `NodeChannel`
 
 Com a persistência em lugar, a fase 3 ligou o stream que o contrato
