@@ -41,6 +41,14 @@ state of `hikablue-backup.service` and review the last verified backup
 timestamp in the backup metadata. This control exporter does not read
 backup archives or publish their paths.
 
+## Forward metrics to RoggoR
+
+Run an OpenTelemetry Collector Contrib on the control host with [roggor-collector.yml](roggor-collector.yml). Set `HIKABLUE_METRICS_TARGET` to the HiKablue HTTPS listener's host and port and `ROGGOR_OTLP_ENDPOINT` to the private HTTPS origin of RoggoR on the VPN. Mount the existing HiKablue scrape token and CA, the RoggoR CA, and a writable persistent directory at `/var/lib/otelcol/roggor` for the export queue. Supply `ROGGOR_API_KEY` through the Collector's service environment and bind its key ID to `HiKablue` in RoggoR under `Otlp:MetricSources`.
+
+The Collector scrapes the loopback endpoint with its dedicated credential and sends OTLP/HTTP JSON with gzip to `/v1/metrics` over the VPN. The resource processor sets the producer identity to `HiKablue`. RoggoR derives the series identifier from the metric dimensions. The included filter retains the `hikablue_` operational metrics. Keep the Prometheus alerting path for scrape health and for the alert rules below. [Prometheus receiver configuration](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.118.0/receiver/prometheusreceiver/README.md)
+
+Validate the configuration with `otelcol-contrib validate --config=roggor-collector.yml` using the environment and mounted files. Then query `GET /api/v1/metrics?service=HiKablue&name=hikablue_sessions` with a RoggoR application key. The same active series should rise when a peer is provisioned and fall after the node confirms removal. Stop the forwarding Collector to roll back the integration and keep the local scrape active.
+
 ## Verify and roll back
 
 Run these commands with Prometheus 3 and the scraper's real credential

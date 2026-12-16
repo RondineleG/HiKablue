@@ -330,6 +330,22 @@ instantânea pode subir ou cair. `cutoff` é o limite de validade do heartbeat.
 O exercício de alertas também verifica se os alertas de coleta, banco de
 dados e nós são encerrados após a recuperação do sinal correspondente.
 
+## Enviar a coleta ao RoggoR
+
+O Collector do OpenTelemetry lê o endpoint Prometheus no host de controle com uma credencial de coleta dedicada. Ele envia OTLP, o protocolo do OpenTelemetry, em JSON comprimido com gzip sobre TLS ao RoggoR. Envie os lotes pela VPN privada e vincule a chave do RoggoR ao produtor HiKablue.
+
+```yaml
+  resource/hikablue:
+    attributes:
+      - key: service.name
+        value: HiKablue
+        action: upsert
+```
+
+`resource/hikablue` é o nome do processador na configuração do Collector. `attributes` lista os campos do recurso a atribuir. A chave `service.name` identifica o produtor. `upsert` atribui `HiKablue` a cada coleta antes da exportação. Uma fila persistente em arquivos mantém os lotes disponíveis para reenvio durante uma desconexão.
+
+Como exercício, consulte `hikablue_sessions` no RoggoR antes de criar um peer, enquanto ele está ativo e depois que o nó confirmar a remoção. Encontre o mesmo identificador de série em um e depois em zero. Verifique se a soma do número de eventos nos buckets de um histograma HTTP coincide com a contagem total. [Configuração e reversão do Collector](../../deploy/monitoring/README.md#forward-metrics-to-roggor)
+
 ## Migração de heartbeats para NodeChannel
 
 O exercício atual usa o mesmo NodeChannel autenticado que um agente

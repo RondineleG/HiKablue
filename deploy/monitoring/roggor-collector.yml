@@ -1,0 +1,57 @@
+receivers:
+  prometheus/hikablue:
+    config:
+      scrape_configs:
+        - job_name: hikablue-control
+          scrape_interval: 15s
+          scrape_timeout: 4s
+          scheme: https
+          http_headers:
+            X-Hikablue-Metrics-Token:
+              files: [/etc/hikablue-monitoring/control.token]
+          tls_config:
+            ca_file: /etc/hikablue-monitoring/control-ca.crt
+          static_configs:
+            - targets: ['${env:HIKABLUE_METRICS_TARGET}']
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: 'hikablue_.*'
+              action: keep
+
+extensions:
+  file_storage/roggor:
+    directory: /var/lib/otelcol/roggor
+
+processors:
+  resource/hikablue:
+    attributes:
+      - key: service.name
+        value: HiKablue
+        action: upsert
+  batch/roggor:
+    send_batch_size: 128
+    send_batch_max_size: 128
+
+exporters:
+  otlphttp/roggor:
+    endpoint: '${env:ROGGOR_OTLP_ENDPOINT}'
+    encoding: json
+    compression: gzip
+    headers:
+      X-Api-Key: '${env:ROGGOR_API_KEY}'
+    tls:
+      ca_file: /etc/hikablue-monitoring/roggor-ca.crt
+    retry_on_failure:
+      enabled: true
+    sending_queue:
+      enabled: true
+      queue_size: 64
+      storage: file_storage/roggor
+
+service:
+  extensions: [file_storage/roggor]
+  pipelines:
+    metrics/hikablue:
+      receivers: [prometheus/hikablue]
+      processors: [resource/hikablue, batch/roggor]
+      exporters: [otlphttp/roggor]

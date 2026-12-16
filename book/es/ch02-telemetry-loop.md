@@ -337,6 +337,22 @@ del latido.
 El ejercicio de alertas también comprueba que los avisos de recolección,
 base de datos y nodos se resuelvan cuando se recupera la señal correspondiente.
 
+## Enviar la captura a RoggoR
+
+El Collector de OpenTelemetry lee el punto Prometheus en el host de control con una credencial de captura dedicada. Envía OTLP, el protocolo de OpenTelemetry, como JSON comprimido con gzip sobre TLS a RoggoR. Envía los lotes por la VPN privada y vincula la clave de RoggoR al productor HiKablue.
+
+```yaml
+  resource/hikablue:
+    attributes:
+      - key: service.name
+        value: HiKablue
+        action: upsert
+```
+
+`resource/hikablue` es el nombre del procesador en la configuración del Collector. `attributes` enumera los campos del recurso que se asignan. La clave `service.name` representa al productor. `upsert` le asigna `HiKablue` a cada captura antes de exportarla. Una cola de archivos persistente conserva los lotes para reintentar la entrega durante una desconexión.
+
+Como ejercicio, consulta `hikablue_sessions` en RoggoR antes de crear un peer, mientras está activo y después de que el nodo confirme su eliminación. Busca el mismo identificador de serie con el valor uno y luego cero. Verifica que los recuentos de los buckets del histograma HTTP sumen el total. [Configuración y reversión del Collector](../../deploy/monitoring/README.md#forward-metrics-to-roggor)
+
 ## Migración de latidos a NodeChannel
 
 El ejercicio actual usa el mismo NodeChannel autenticado que un agente

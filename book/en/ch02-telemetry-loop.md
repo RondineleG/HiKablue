@@ -318,6 +318,22 @@ or decrease. `cutoff` is the oldest heartbeat timestamp still considered recent.
 The alert-rule exercise also checks that scrape, database and node alerts
 clear after the corresponding signal recovers.
 
+## Sending the scrape to RoggoR
+
+The OpenTelemetry Collector reads the Prometheus endpoint on the control host with a dedicated scrape credential. It sends OTLP, the OpenTelemetry Protocol, as JSON compressed with gzip over TLS to RoggoR. Run the export over the private VPN and give its RoggoR key the HiKablue producer binding.
+
+```yaml
+  resource/hikablue:
+    attributes:
+      - key: service.name
+        value: HiKablue
+        action: upsert
+```
+
+`resource/hikablue` is the processor name in the Collector configuration. `attributes` lists the resource fields to assign. The `service.name` key carries the producer name. `upsert` sets it to `HiKablue` on each scrape before export. A persistent file queue keeps batches available for retry during a disconnect.
+
+As an exercise, read `hikablue_sessions` in RoggoR before creating a peer, while it is active, and after the node confirms removal. Find the same series identifier at one and then zero. Check that the counts in a populated HTTP histogram still add up to its total. [Collector configuration and rollback](../../deploy/monitoring/README.md#forward-metrics-to-roggor)
+
 ## NodeChannel heartbeat migration
 
 The current telemetry exercise uses the same authenticated NodeChannel
