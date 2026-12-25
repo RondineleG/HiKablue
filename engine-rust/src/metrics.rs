@@ -133,7 +133,7 @@ pub(crate) fn error_envelope_body(code: &str, message: &str) -> serde_json::Valu
 /// Reads one length-prefixed frame under the I/O deadline: the length is
 /// validated before allocating and `read_exact` assembles the whole frame
 /// because a single `read` may return any prefix of it.
-pub(crate) async fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
+pub(crate) async fn read_frame(stream: &mut UnixStream) -> io::Result<zeroize::Zeroizing<Vec<u8>>> {
     let read = async {
         let len = stream.read_u32().await?;
         if len > MAX_FRAME {
@@ -142,7 +142,7 @@ pub(crate) async fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
                 format!("frame of {len} bytes exceeds {MAX_FRAME}"),
             ));
         }
-        let mut frame = vec![0u8; len as usize];
+        let mut frame = zeroize::Zeroizing::new(vec![0u8; len as usize]);
         stream.read_exact(&mut frame).await?;
         Ok::<_, io::Error>(frame)
     };

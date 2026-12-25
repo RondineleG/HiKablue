@@ -90,7 +90,7 @@ pub struct CommonArgs {
     /// Unix socket that accepts key-lifecycle ops (StagePeer, Activate,
     /// Retire, RevokePeer) from the node agent, same u32-BE length + JSON
     /// envelope as the metrics socket. Carries key material, so it runs
-    /// mode 0600 with a SO_PEERCRED check — separate from telemetry.
+    /// mode 0600 (0660 with --control-group) plus a SO_PEERCRED check.
     /// Without this flag the control socket is not opened.
     #[arg(long)]
     pub control_sock: Option<std::path::PathBuf>,

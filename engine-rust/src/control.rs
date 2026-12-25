@@ -1,11 +1,10 @@
 //! Control-plane IPC: a dedicated Unix socket for key lifecycle commands.
 //!
 //! Key material never crosses the metrics socket — it is read-only and
-//! group-readable. This listener instead runs mode 0600 (only the file
-//! owner connects, root always can) plus a `SO_PEERCRED` check on every
-//! accepted connection: the peer's uid must be 0 or the `--control-uid`
-//! the engine was launched with. Wire format reuses the telemetry
-//! envelope: big-endian `u32` length + UTF-8 JSON
+//! group-readable. Control starts owner-only (0600), or uses chgrp
+//! followed by 0660 with control_group. SO_PEERCRED still requires
+//! root, the engine user or the configured control UID. Wire format
+//! reuses the telemetry envelope: big-endian `u32` length + UTF-8 JSON
 //! `{request_id, version: 1, op, payload}`.
 //!
 //! Ops (two-phase rotation with drain, single lab peer):
@@ -42,6 +41,25 @@ use crate::sessions::{SessionTable, StagePeerRequest, TableError};
 /// Upper bound on simultaneous control connections — far fewer than
 /// metrics: only the agent talks here.
 const MAX_CONNECTIONS: usize = 8;
+const CONTROL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+// umask is process-wide. Serialize control binds and never await under the mask.
+fn private_bind(path: &Path) -> io::Result<UnixListener> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _lock = LOCK
+        .lock()
+        .map_err(|_| io::Error::other("bind lock poisoned"))?;
+    struct Restore(libc::mode_t);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            unsafe {
+                libc::umask(self.0);
+            }
+        }
+    }
+    let _restore = Restore(unsafe { libc::umask(0o077) });
+    UnixListener::bind(path)
+}
 
 /// Binds the control socket with the same stale-file probing as the
 /// metrics socket, then tightens it to mode 0600 — it carries key
@@ -56,10 +74,12 @@ pub fn bind(
     control_group: Option<&str>,
 ) -> io::Result<UnixListener> {
     if let Some(parent) = path.parent() {
+        // A shared runtime directory may also host telemetry. Keep its
+        // configured traversal permissions and restrict the socket itself.
         std::fs::create_dir_all(parent)?;
     }
     if path.exists() {
-        let is_socket = std::fs::metadata(path)
+        let is_socket = std::fs::symlink_metadata(path)
             .map(|m| m.file_type().is_socket())
             .unwrap_or(false);
         if !is_socket {
@@ -71,27 +91,32 @@ pub fn bind(
                 ),
             ));
         }
-        if std::os::unix::net::UnixStream::connect(path).is_ok() {
-            return Err(io::Error::new(
-                io::ErrorKind::AddrInUse,
-                format!(
-                    "{}: another engine is answering on this socket",
-                    path.display()
-                ),
-            ));
+        match std::os::unix::net::UnixStream::connect(path) {
+            Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => (),
+            Err(e) => return Err(e),
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    format!(
+                        "{}: another engine is answering on this socket",
+                        path.display()
+                    ),
+                ));
+            }
         }
         std::fs::remove_file(path)?;
     }
-    let listener = UnixListener::bind(path)?;
+    let listener = private_bind(path)?;
     if let Some(group) = control_group {
-        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o660))?;
         let status = std::process::Command::new("chgrp")
+            .arg("--")
             .arg(group)
             .arg(path)
             .status()?;
         if !status.success() {
             return Err(io::Error::other(format!("chgrp {group} failed: {status}")));
         }
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o660))?;
         return Ok(listener);
     }
     std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
@@ -336,14 +361,26 @@ fn apply(
 fn scrub_strings(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::String(s) => {
-            // SAFETY: Vec::zeroize wipes the allocation and truncates to
-            // len 0 — an empty buffer is valid UTF-8, so the String stays
-            // sound.
-            unsafe { s.as_mut_vec() }.zeroize();
+            s.zeroize();
         }
         serde_json::Value::Array(items) => items.iter_mut().for_each(scrub_strings),
         serde_json::Value::Object(map) => map.values_mut().for_each(scrub_strings),
         _ => {}
+    }
+}
+
+struct Request(serde_json::Value);
+impl Drop for Request {
+    fn drop(&mut self) {
+        scrub_strings(&mut self.0);
+        if let Some(epoch) = self
+            .0
+            .get_mut("payload")
+            .and_then(|p| p.get_mut("key_epoch"))
+        {
+            // Epochs are public counters, but erase the request slot as well.
+            *epoch = serde_json::Value::Null;
+        }
     }
 }
 
@@ -354,11 +391,16 @@ async fn handle(
 ) -> io::Result<()> {
     // Key hex arrives in this frame: keep it in a Zeroizing buffer so even
     // a parse failure wipes the bytes on the way out.
-    let frame = Zeroizing::new(metrics::read_frame(&mut stream).await?);
-    let mut request: serde_json::Value = serde_json::from_slice(frame.as_slice())
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-
-    let body = match metrics::validate_request(&request) {
+    let frame = tokio::time::timeout(CONTROL_TIMEOUT, metrics::read_frame(&mut stream)).await??;
+    // Reject malformed JSON before allocating a partial tree of owned keys.
+    serde_json::from_slice::<serde::de::IgnoredAny>(&frame)
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
+    let guarded = Request(
+        serde_json::from_slice(&frame).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?,
+    );
+    drop(frame);
+    let request = &guarded.0;
+    let body = match metrics::validate_request(request) {
         Ok(()) => match request["op"].as_str() {
             Some(op) => match apply(&sessions, &metrics, op, &request["payload"]) {
                 Ok(result) => serde_json::json!({"status": "ok", "result": result}),
@@ -368,9 +410,13 @@ async fn handle(
         },
         Err((code, message)) => metrics::error_envelope_body(code, &message),
     };
-    let response = metrics::respond(&request, body);
-    scrub_strings(&mut request);
-    metrics::write_frame(&mut stream, &response).await
+    let response = Zeroizing::new(metrics::respond(request, body));
+    drop(guarded);
+    tokio::time::timeout(
+        CONTROL_TIMEOUT,
+        metrics::write_frame(&mut stream, &response),
+    )
+    .await?
 }
 
 #[cfg(test)]
@@ -475,6 +521,58 @@ mod tests {
         assert!(authorize(agent_uid, Some(agent_uid)));
         assert!(!authorize(unrelated_uid, Some(agent_uid)));
         assert!(authorize(0, Some(agent_uid)));
+    }
+
+    #[tokio::test]
+    async fn partial_control_frame_times_out() {
+        let (mut client, server) = UnixStream::pair().unwrap();
+        client.write_u32(64).await.unwrap();
+        client.write_all(b"partial").await.unwrap();
+        let err = tokio::time::timeout(
+            CONTROL_TIMEOUT + std::time::Duration::from_secs(2),
+            handle(table(), Metrics::new(), server),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn blocked_control_reply_times_out() {
+        let (mut client, server) = UnixStream::pair().unwrap();
+        server.writable().await.unwrap();
+        server.try_write(&[0; 8192]).unwrap();
+        let err = loop {
+            if let Err(err) = server.try_write(&[0; 8192]) {
+                break err;
+            }
+        };
+        assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+        let req = br#"{"request_id":"1","version":1,"op":"GetSessions","payload":{}}"#;
+        client.write_u32(req.len() as u32).await.unwrap();
+        client.write_all(req).await.unwrap();
+        let err = tokio::time::timeout(
+            CONTROL_TIMEOUT + std::time::Duration::from_secs(2),
+            handle(table(), Metrics::new(), server),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[tokio::test]
+    async fn initial_socket_mode_excludes_group_and_others() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = sock_path("initial");
+        let _listener = private_bind(&path).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o077,
+            0
+        );
+        cleanup(&path);
     }
 
     #[tokio::test]
