@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -247,14 +246,10 @@ func (h *EngineHandler) ProvisionPeer(ctx context.Context, p *edgev1.ProvisionPe
 		return fmt.Errorf("key_material epoch %d does not match peer epoch %d", km.KeyEpoch, p.Peer.KeyEpoch)
 	}
 	lab := p.Peer.LabSessionId
-	stage := map[string]any{
-		"lab_session_id": lab,
-		"virtual_ip":     p.Peer.VirtualIp,
-		"key_epoch":      km.KeyEpoch,
-		"sender_index":   km.SenderIndex,
-		"peer_index":     km.PeerIndex,
-		"egress_key":     hex.EncodeToString(km.EgressKey),
-		"ingress_key":    hex.EncodeToString(km.IngressKey),
+	stage := stagePayload{
+		lab: lab, ip: p.Peer.VirtualIp, epoch: km.KeyEpoch,
+		sender: km.SenderIndex, peer: km.PeerIndex,
+		egress: km.EgressKey, ingress: km.IngressKey,
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()

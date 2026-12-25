@@ -134,6 +134,9 @@ func TestProvisionStagesAndActivatesWithHexKeys(t *testing.T) {
 	if got[0].Payload["lab_session_id"].(float64) != 7 || got[0].Payload["key_epoch"].(float64) != 3 {
 		t.Fatalf("unexpected stage payload: %+v", got[0].Payload)
 	}
+	if got[0].Payload["virtual_ip"] != "10.80.1.2" || got[0].Payload["ingress_key"] != strings.Repeat("02", 32) {
+		t.Fatal("wrong virtual IP or ingress key")
+	}
 	if got[0].Payload["egress_key"].(string) != strings.Repeat("01", 32) {
 		t.Fatalf("egress key was not hex encoded: %+v", got[0].Payload)
 	}
@@ -660,6 +663,15 @@ func TestControlCallResponseValidation(t *testing.T) {
 	if err := c.Call(ctx, "GetSessions", nil, nil); err == nil {
 		t.Fatal("mismatched request id accepted")
 	}
+	for _, code := range []string{"staged_pending", "unknown_epoch", "active_epoch", "index_in_use"} {
+		path := server(func(id string) map[string]any {
+			return map[string]any{"request_id": id, "status": "error", "error": map[string]any{"code": code, "message": "conflict"}}
+		})
+		h := NewEngineHandler(path, "unused")
+		if err := h.ProvisionPeer(ctx, testProvision(7, 1)); err == nil || !strings.Contains(err.Error(), code) {
+			t.Fatalf("lost %s: %v", code, err)
+		}
+	}
 	c.SocketPath = server(func(id string) map[string]any {
 		return map[string]any{"request_id": id, "status": "error", "error": map[string]any{"code": "bad", "message": "broken"}}
 	})
@@ -768,5 +780,26 @@ func TestPrepareExpiryStateDirRejectsEmptyAndFilePaths(t *testing.T) {
 		if _, err := PrepareExpiryStateDir(invalid); err == nil {
 			t.Errorf("invalid state directory accepted: %q", invalid)
 		}
+	}
+}
+
+func TestStageRejectsWrongLengthsBeforeSending(t *testing.T) {
+	path, ops := controlServer(t, ControlSessions{})
+	h := NewEngineHandler(path, "unused")
+	for _, n := range []int{0, 31, 33, 64} {
+		for _, ingress := range []bool{true, false} {
+			p := testProvision(7, 1)
+			if ingress {
+				p.KeyMaterial.IngressKey = make([]byte, n)
+			} else {
+				p.KeyMaterial.EgressKey = make([]byte, n)
+			}
+			if err := h.ProvisionPeer(context.Background(), p); err == nil || !strings.Contains(err.Error(), "32-byte") {
+				t.Fatalf("length %d: %v", n, err)
+			}
+		}
+	}
+	if len(ops()) != 0 {
+		t.Fatal("invalid keys reached control socket")
 	}
 }

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,11 +20,46 @@ type ControlClient struct {
 	Timeout    time.Duration
 }
 
-type controlEnvelope struct {
-	RequestID string          `json:"request_id"`
-	Version   int             `json:"version"`
-	Op        string          `json:"op"`
-	Payload   json.RawMessage `json:"payload"`
+type stagePayload struct {
+	lab             uint32
+	ip              string
+	epoch           uint64
+	sender, peer    uint32
+	egress, ingress []byte
+}
+
+// Keep key bytes out of immutable strings and encoding/json's pooled buffers.
+// Allocate the entire tail before appending either key so no copy survives growth.
+func (p stagePayload) frame(id string) ([]byte, error) {
+	if len(p.egress) != 32 || len(p.ingress) != 32 {
+		return nil, fmt.Errorf("expected two 32-byte keys")
+	}
+	prefix := fmt.Appendf(nil, `{"request_id":%q,"version":1,"op":"StagePeer","payload":{"lab_session_id":%d,"virtual_ip":%q,"key_epoch":%d,"sender_index":%d,"peer_index":%d,"egress_key":"`, id, p.lab, p.ip, p.epoch, p.sender, p.peer)
+	const between = `","ingress_key":"`
+	const end = `"}}`
+	buf := make([]byte, len(prefix), len(prefix)+128+len(between)+len(end))
+	copy(buf, prefix)
+	clear(prefix)
+	buf = hex.AppendEncode(buf, p.egress)
+	buf = append(buf, between...)
+	buf = hex.AppendEncode(buf, p.ingress)
+	return append(buf, end...), nil
+}
+
+func controlFrame(id, op string, payload any) ([]byte, error) {
+	if op == "StagePeer" {
+		stage, ok := payload.(stagePayload)
+		if !ok {
+			return nil, fmt.Errorf("StagePeer requires validated key material")
+		}
+		return stage.frame(id)
+	}
+	return json.Marshal(struct {
+		RequestID string `json:"request_id"`
+		Version   int    `json:"version"`
+		Op        string `json:"op"`
+		Payload   any    `json:"payload"`
+	}{id, 1, op, payload})
 }
 
 type controlResponse struct {
@@ -67,23 +103,12 @@ func (c ControlClient) Call(ctx context.Context, op string, payload any, out any
 		}
 	}()
 
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	if body == nil {
-		body = []byte(`{}`)
-	}
 	reqID := fmt.Sprintf("agent-control-%d", time.Now().UnixNano())
-	req, err := json.Marshal(controlEnvelope{
-		RequestID: reqID,
-		Version:   1,
-		Op:        op,
-		Payload:   body,
-	})
+	req, err := controlFrame(reqID, op, payload)
 	if err != nil {
 		return err
 	}
+	defer clear(req)
 	if err := binary.Write(conn, binary.BigEndian, uint32(len(req))); err != nil {
 		return fmt.Errorf("write control frame length: %w", err)
 	}
@@ -99,6 +124,7 @@ func (c ControlClient) Call(ctx context.Context, op string, payload any, out any
 		return fmt.Errorf("control frame of %d bytes exceeds 1 MiB", n)
 	}
 	frame := make([]byte, n)
+	defer clear(frame)
 	if _, err := io.ReadFull(conn, frame); err != nil {
 		return fmt.Errorf("read control frame: %w", err)
 	}
@@ -113,7 +139,7 @@ func (c ControlClient) Call(ctx context.Context, op string, payload any, out any
 		if resp.Error != nil {
 			return fmt.Errorf("%s: %s", resp.Error.Code, resp.Error.Message)
 		}
-		return fmt.Errorf("control op %s failed: %s", op, string(frame))
+		return fmt.Errorf("control op %s failed without an error code", op)
 	}
 	if out != nil {
 		if err := json.Unmarshal(resp.Result, out); err != nil {

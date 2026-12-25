@@ -444,3 +444,43 @@ func TestHeartbeatEOFLeavesFinalStatusReadableOnGRPCTransport(t *testing.T) {
 		t.Fatalf("expected final server status after EOF, got %v", err)
 	}
 }
+
+func TestEngineConflictsAreFailedAcks(t *testing.T) {
+	for _, code := range []string{"staged_pending", "unknown_epoch", "active_epoch", "index_in_use"} {
+		t.Run(code, func(t *testing.T) {
+			fake := &fakeOrchestrator{
+				gotRegister:  make(chan *edgev1.NodeRegister, 1),
+				gotHeartbeat: make(chan *edgev1.NodeHeartbeat, 1),
+				gotAck:       make(chan *edgev1.CommandAck, 1),
+				commands:     []*edgev1.ControlCommand{command("9999999999999", "backend-1", 1, time.Now().Add(time.Minute))},
+			}
+			conn := bufconnServer(t, fake)
+			c := NewChannel(Config{NodeId: "edge-1", BackendInstanceId: "backend-1", HeartbeatInterval: time.Second}, &stubHandler{err: errors.New(code)})
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			go c.Run(ctx, conn)
+			select {
+			case ack := <-fake.gotAck:
+				if ack.Outcome != edgev1.AckOutcome_ACK_OUTCOME_ERROR || ack.ErrorCode != edgev1.AckErrorCode_ACK_ERROR_INTERNAL || ack.Error != code || ack.AppliedRevision != 0 {
+					t.Fatalf("unexpected ack %v", ack)
+				}
+			case <-ctx.Done():
+				t.Fatal("missing failure ack")
+			}
+		})
+	}
+}
+
+func TestProcessCommandClearsReceivedKeys(t *testing.T) {
+	for _, backend := range []string{"backend-1", "fenced"} {
+		cmd := command("1", backend, 1, time.Now().Add(time.Minute))
+		keys := &edgev1.PeerKeyMaterial{EgressKey: make([]byte, 32), IngressKey: make([]byte, 32)}
+		keys.EgressKey[0], keys.IngressKey[31] = 1, 2
+		cmd.GetProvisionPeer().KeyMaterial = keys
+		c := NewChannel(Config{NodeId: "edge-1", BackendInstanceId: "backend-1"}, &stubHandler{err: errors.New("index_in_use")})
+		ack := c.processCommand(context.Background(), cmd)
+		if ack.Outcome == edgev1.AckOutcome_ACK_OUTCOME_APPLIED || keys.EgressKey[0] != 0 || keys.IngressKey[31] != 0 {
+			t.Fatal("failed command applied or retained keys")
+		}
+	}
+}

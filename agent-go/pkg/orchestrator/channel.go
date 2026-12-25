@@ -157,23 +157,7 @@ func (c *Channel) run(ctx context.Context, client edgev1.EdgeOrchestratorClient)
 			}
 			return fmt.Errorf("orchestrator: recv: %w", err)
 		}
-		ack, dispatch := c.evaluate(cmd, time.Now())
-		if dispatch {
-			if err := c.dispatch(ctx, cmd); err != nil {
-				ack.Outcome = edgev1.AckOutcome_ACK_OUTCOME_ERROR
-				ack.ErrorCode = edgev1.AckErrorCode_ACK_ERROR_INTERNAL
-				ack.Error = err.Error()
-			} else {
-				if cmd.Revision > ack.AppliedRevision {
-					atomic.StoreUint64(&c.replay.appliedRevision, cmd.Revision)
-				}
-				// APPLIED is a confirmation of this command's desired
-				// revision, even for a legacy zero revision; the backend
-				// high-water mark belongs in registrations and heartbeats.
-				ack.AppliedRevision = cmd.Revision
-				c.replay.appliedCommands[cmd.CommandId] = struct{}{}
-			}
-		}
+		ack := c.processCommand(ctx, cmd)
 		if ack != nil {
 			c.sendMu.Lock()
 			err := stream.Send(&edgev1.AgentMessage{
@@ -185,6 +169,33 @@ func (c *Channel) run(ctx context.Context, client edgev1.EdgeOrchestratorClient)
 			}
 		}
 	}
+}
+
+// The receive loop owns this message. Wipe both directions before sending
+// the ACK, including fenced commands, duplicates and failed dispatches.
+func (c *Channel) processCommand(ctx context.Context, cmd *edgev1.ControlCommand) *edgev1.CommandAck {
+	if keys := cmd.GetProvisionPeer().GetKeyMaterial(); keys != nil {
+		defer clear(keys.EgressKey)
+		defer clear(keys.IngressKey)
+	}
+	ack, dispatch := c.evaluate(cmd, time.Now())
+	if dispatch {
+		if err := c.dispatch(ctx, cmd); err != nil {
+			ack.Outcome = edgev1.AckOutcome_ACK_OUTCOME_ERROR
+			ack.ErrorCode = edgev1.AckErrorCode_ACK_ERROR_INTERNAL
+			ack.Error = err.Error()
+		} else {
+			if cmd.Revision > ack.AppliedRevision {
+				atomic.StoreUint64(&c.replay.appliedRevision, cmd.Revision)
+			}
+			// APPLIED is a confirmation of this command's desired
+			// revision, even for a legacy zero revision; the backend
+			// high-water mark belongs in registrations and heartbeats.
+			ack.AppliedRevision = cmd.Revision
+			c.replay.appliedCommands[cmd.CommandId] = struct{}{}
+		}
+	}
+	return ack
 }
 
 // evaluate applies the fencing rules to an incoming command and decides
