@@ -189,9 +189,19 @@ On Debian 13, `cargo test --all` in `engine-rust` passed 145 tests, including
 `parent_death_signal_terminates_engine_child`. The Go suite passed with
 `go test ./...` in `agent-go`. The current schema carries engine conflicts in
 the error text with `ACK_OUTCOME_ERROR` and `ACK_ERROR_INTERNAL`.
-The build succeeded, but `tests/lab/session-e2e.sh --engine-restart` stopped
-before traffic checks. Repeat it on an isolated host with local PostgreSQL
-binaries and sudo for network namespaces to verify HTTP after rekeying.
+
+The first attempt stopped after compilation. With PostgreSQL 17.12 installed
+locally, Linux user namespaces let us run the same test without host sudo.
+On Debian 13 both clients reached the HTTP service only through their tunnels.
+After restart both sessions retained their leases and changed epochs and wire
+IDs. Client B lost access with the old keys. Client A received
+`hikablue-m4-ok` again at epoch 3. Abrupt termination removed its TUN and
+route, then the revocation ACK released the lease.
+
+```sh
+tests/lab/session-e2e-rootless.sh --safety
+tests/lab/session-e2e-rootless.sh --engine-restart
+```
 
 After a Docker port collision, the full rerun passed all 187 backend tests.
 
@@ -566,6 +576,7 @@ repeats that exercise using the kernel transport.
 The security hardening revision moved the ping fixture to a freshly generated
 key file, added explicit opt-in for inline keys, and aligned the toolchains.
 
+- `r8` — Verify rekeying without host sudo.
 - `r7` — Record socket permissions, deadlines and failed rotation ACKs.
 - `r6` — Record the Debian 13 repeat and the scope of the client supervision evidence.
 - `r1` — 64-bit epoch, zeroizing keys, concurrent nonce ceiling and RFC vector.

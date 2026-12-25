@@ -4,7 +4,7 @@
 # never guesses names or deletes preexisting objects.
 
 lab_as_root() {
-    if [ "$(id -u)" -eq 0 ]; then
+    if [ "$(id -u)" -eq 0 ] || [ "${HIKABLUE_LAB_NO_SUDO:-0}" = 1 ]; then
         "$@"
     else
         sudo "$@"

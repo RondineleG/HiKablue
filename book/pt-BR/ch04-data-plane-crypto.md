@@ -193,10 +193,19 @@ No Debian 13, `cargo test --all` em `engine-rust` passou nos 145 testes,
 incluindo `parent_death_signal_terminates_engine_child`. Em `agent-go`,
 `go test ./...` passou. O esquema atual preserva conflitos do motor no
 texto do erro com `ACK_OUTCOME_ERROR` e `ACK_ERROR_INTERNAL`.
-A compilação passou, mas `tests/lab/session-e2e.sh --engine-restart`
-parou antes da verificação de tráfego. Repita em um host isolado com
-binários locais do PostgreSQL e sudo para os namespaces de rede para
-verificar HTTP após a rotação.
+
+A primeira tentativa parou após a compilação. Com PostgreSQL 17.12 instalado
+localmente, os namespaces de usuário do Linux permitiram repetir o teste
+sem sudo no host. No Debian 13 ambos os clientes só alcançaram o serviço
+HTTP pelos túneis. Após o reinício, as duas sessões mantiveram os leases e
+trocaram de época e de identificador de transporte. B perdeu o acesso com
+as chaves antigas. A voltou a receber `hikablue-m4-ok` na época 3. A saída
+abrupta removeu a interface TUN e a rota. O ACK de revogação liberou o lease.
+
+```sh
+tests/lab/session-e2e-rootless.sh --safety
+tests/lab/session-e2e-rootless.sh --engine-restart
+```
 
 Após um conflito de porta no Docker, os 187 testes do backend passaram na nova execução completa.
 
@@ -552,6 +561,7 @@ repete o exercício com o transporte do kernel.
 A revisão de segurança gera uma chave nova para o ping, exige autorização
 explícita para chaves nos argumentos e alinha as ferramentas.
 
+- `r8` — Valida a rotação sem sudo no host.
 - `r7` — Registra permissões, prazos e ACKs de falha na rotação.
 - `r6` — Registra a repetição no Debian 13 e o alcance do teste de supervisão do cliente.
 - `r1` — Época de 64 bits, descarte de chaves, teto de nonces e vetor RFC.

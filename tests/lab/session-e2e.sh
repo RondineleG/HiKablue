@@ -72,7 +72,7 @@ RUN_DIR=$(mktemp -d /tmp/hk-m4-session.XXXXXX)
 chmod 700 "$RUN_DIR"
 RUN_TAG=$(openssl rand -hex 3)
 AGENT="$RUN_DIR/vpn-agent"
-PGBIN=""
+PGBIN=${HIKABLUE_PGBIN:-}
 PGDATA="$RUN_DIR/pgdata"
 DB_NAME=postgres
 CTRL_LOG="$RUN_DIR/control.log"
@@ -216,7 +216,9 @@ export PATH="$HOME/.dotnet:$PATH"
 dotnet build control-dotnet/VpnControl/VpnControl.csproj -v q --nologo
 
 log "temporary PostgreSQL"
-PGBIN=$(dirname "$(find /usr/lib/postgresql -path '*/bin/initdb' -print 2>/dev/null | sort -V | tail -1)")
+if [ -z "$PGBIN" ]; then
+    PGBIN=$(dirname "$(find /usr/lib/postgresql -path '*/bin/initdb' -print 2>/dev/null | sort -V | tail -1)")
+fi
 [ -x "$PGBIN/initdb" ] || fail "postgresql binaries not installed"
 printf '%s\n' "$PGPASSWORD" >"$RUN_DIR/postgres-password"
 "$PGBIN/initdb" -D "$PGDATA" --auth=scram-sha-256 \

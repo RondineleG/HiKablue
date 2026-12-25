@@ -134,7 +134,7 @@ Run on a Linux host with:
 
 - Rust (`cargo`), Go 1.27.4, .NET 10, Python 3, `jq`, `curl`, `openssl`,
   `xxd`, `iproute2`, and PostgreSQL server binaries;
-- passwordless `sudo` for network namespaces and TUN creation;
+- passwordless `sudo` for network namespaces and TUN creation, or the rootless option below for engine restart;
 - `/dev/net/tun`.
 - For `--wireguard`, install `wireguard-tools` and use a Linux kernel with
   WireGuard enabled.
@@ -142,6 +142,32 @@ Run on a Linux host with:
   `--wireguard-full`, also install `systemd-resolved`, `dbus`, `dnsutils`,
   `dnsmasq-base`, and `iperf3`. The full lab uses an isolated mount
   namespace for resolver configuration.
+
+### Engine restart without host sudo
+
+Use a non-root account with access to `/dev/net/tun`, Linux user and network
+namespaces, and util-linux with `unshare --keep-caps` and `nsenter`. Cache the
+build dependencies first because the private network has no external route.
+For a local PostgreSQL installation set `HIKABLUE_PGBIN` to the absolute
+directory containing `initdb`, `pg_ctl` and `psql`. The default search uses
+`/usr/lib/postgresql`.
+
+```sh
+tests/lab/session-e2e-rootless.sh --safety
+tests/lab/session-e2e-rootless.sh --engine-restart
+```
+
+The launcher maps the current user into a new user namespace and brings up
+loopback in a private network. Its local `ip` adapter holds each additional
+network namespace open with a process instead of a mount under `/run/netns`.
+It uses `nsenter` to execute commands there and delegates link and route
+changes to iproute2. The original script checks the same PostgreSQL state,
+tunnel traffic, key rotation and cleanup. On Debian 13 with PostgreSQL 17.12
+all five safety checks passed and the restart run reported
+`session-e2e (engine-restart): PASS`. Client A recovered HTTP at epoch 3
+while B could no longer use its old keys.
+
+### Resource allocation
 
 Ports and namespace/interface names are allocated per run; nothing needs to
 be reserved in advance. The script starts a temporary PostgreSQL cluster
