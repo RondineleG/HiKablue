@@ -134,7 +134,7 @@ longitud al recibirlos. Un keepalive autenticado no vacío no se escribe en TUN.
 ## Rotación sin pérdida: la frontera de control
 
 Un `--key` fijo no puede rotar. El motor ahora expone un segundo socket
-Unix — `--control-sock`, modo 0600 — que acepta operaciones del ciclo de
+Unix — `--control-sock`, 0600 por defecto, 0660 con `--control-group` — que acepta operaciones del ciclo de
 vida de claves del agente del nodo en el mismo sobre JSON con prefijo de
 longitud u32-BE del socket de métricas, controlado por `SO_PEERCRED`
 (root, el uid del propio motor o el agente `--control-uid`). El material
@@ -162,6 +162,49 @@ por época y `rx_unknown_sender_index_total`.
 `PeerKeyMaterial` en el proto ganó campos explícitos `sender_index` y
 `peer_index`: `lab_session_id` identifica la sesión de laboratorio entre
 rekeys, mientras cada nueva época recibe índices de wire nuevos.
+
+### Proteger el socket antes de publicarlo
+
+En `engine-rust/src/control.rs`, la máscara del proceso (`umask`) quita los
+permisos del grupo y de otros antes de enlazar el socket. Solo el propietario
+del servicio debe poder escribir en el directorio padre. Con un grupo
+compartido, `chgrp` cambia el grupo antes de abrir el acceso. El motor sigue
+comprobando las credenciales del kernel mediante `SO_PEERCRED`.
+
+`let frame = tokio::time::timeout(CONTROL_TIMEOUT, metrics::read_frame(&mut stream)).await??;`
+
+Esta línea concede cinco segundos a la lectura completa. Los dos signos de
+interrogación propagan los errores de plazo y de entrada/salida. Ambos
+liberan el cupo de conexión y borran el búfer protegido en `metrics.rs`.
+La respuesta dispone de otros cinco segundos.
+
+En `agent-go/engine_handler.go`, comprueba ambas claves de 32 bytes y la copia
+de `Peer.VirtualIp` en `virtual_ip`. En `control.go`, cada clave ocupa 64
+dígitos hexadecimales en una trama que se borra al retornar. Espera un ACK
+de error con el código original y sin avance de revisión para
+`staged_pending`, `unknown_epoch`, `active_epoch`, `index_in_use`.
+
+Verifica el plazo y los acuses de error.
+
+```sh
+(cd engine-rust && cargo test partial_control_frame_times_out)
+(cd agent-go && go test ./... -run 'TestEngineConflictsAreFailedAcks|TestStageRejectsWrongLengthsBeforeSending')
+```
+
+En Debian 13, `cargo test --all` en `engine-rust` pasó 145 pruebas, incluida
+`parent_death_signal_terminates_engine_child`. En `agent-go` pasó
+`go test ./...`. El esquema actual conserva los conflictos del motor en el
+texto del error con `ACK_OUTCOME_ERROR` y `ACK_ERROR_INTERNAL`.
+La compilación terminó, pero `tests/lab/session-e2e.sh --engine-restart`
+se detuvo antes de comprobar el tráfico. Repítelo en un host aislado con
+binarios locales de PostgreSQL y sudo para los espacios de nombres de red
+para verificar HTTP tras la rotación.
+
+Tras un conflicto de puerto en Docker, la repetición completa pasó las 187 pruebas del backend.
+
+```sh
+dotnet test control-dotnet/VpnControl.Tests
+```
 
 ## Entrada de claves y herramientas fijadas
 
@@ -365,7 +408,7 @@ pub fn activate(&self, lab_session_id: Option<u32>, key_epoch: u64) -> Result<u6
 - **Headroom / tailroom** — espacio reservado antes/después del payload
   en el buffer: 14B delante para el encabezado, 16B detrás para la
   etiqueta — sin realocar.
-- **`--control-sock`** — socket Unix de control (modo 0600) por el que el
+- **`--control-sock`** — socket Unix de control (0600 por defecto, 0660 con `--control-group`) por el que el
   agente envía StagePeer/Activate/Retire/RevokePeer; separado del socket
   de métricas para que las claves nunca crucen la telemetría.
 - **Época (`key_epoch`)** — número de una generación de claves; cada
@@ -518,6 +561,7 @@ repite el ejercicio con el transporte del kernel.
 La revisión de seguridad genera una clave nueva para el ping, exige un
 permiso explícito para claves en argumentos y alinea las herramientas.
 
+- `r7` — Registra permisos, plazos y ACK de rotación fallida.
 - `r6` — Registra la repetición en Debian 13 y el alcance de la prueba de supervisión del cliente.
 - `r1` — Época de 64 bits, borrado de claves, límite de nonces y vector RFC.
 - `r4` — Tabla multipar, endpoints por par, claves exactas y escenarios extremo a extremo.

@@ -131,7 +131,7 @@ tamanho na recepção. Um keepalive autenticado com conteúdo não é escrito no
 ## Rotação sem perda: a fronteira de controle
 
 Um `--key` fixo não pode rotar. O motor agora expõe um segundo socket
-Unix — `--control-sock`, modo 0600 — que aceita operações do ciclo de
+Unix — `--control-sock`, 0600 por padrão, 0660 com `--control-group` — que aceita operações do ciclo de
 vida das chaves vindas do agente do nó no mesmo envelope JSON com
 prefixo de comprimento u32-BE do socket de métricas, controlado por
 `SO_PEERCRED` (root, o uid do próprio motor ou o agente
@@ -160,6 +160,49 @@ resposta de métricas reportam `tx_pkts`/`rx_pkts` por época e
 `PeerKeyMaterial` no proto ganhou campos explícitos `sender_index` e
 `peer_index`: `lab_session_id` identifica a sessão de laboratório entre
 rekeys, enquanto cada nova época recebe índices de wire novos.
+
+### Proteger o socket antes de publicá-lo
+
+Em `engine-rust/src/control.rs`, a máscara do processo (`umask`) remove as
+permissões do grupo e dos demais usuários antes do bind. Só o dono do serviço
+deve poder escrever no diretório pai. Com grupo compartilhado, `chgrp` muda
+o grupo antes de liberar o acesso. O engine ainda confere as credenciais
+fornecidas pelo kernel via `SO_PEERCRED`.
+
+`let frame = tokio::time::timeout(CONTROL_TIMEOUT, metrics::read_frame(&mut stream)).await??;`
+
+Essa linha dá cinco segundos para a leitura inteira. As duas interrogações
+propagam erros de prazo e de entrada ou saída. Ambos liberam a vaga de
+conexão e apagam o buffer protegido em `metrics.rs`. A resposta tem outros
+cinco segundos.
+
+Em `agent-go/engine_handler.go`, confira as duas chaves de 32 bytes e a cópia
+de `Peer.VirtualIp` para `virtual_ip`. Em `control.go`, cada chave ocupa 64
+dígitos hexadecimais em um frame apagado no retorno. Espere um ACK de falha
+com o código original e sem avanço da revisão para
+`staged_pending`, `unknown_epoch`, `active_epoch`, `index_in_use`.
+
+Verifique o prazo e as confirmações de falha.
+
+```sh
+(cd engine-rust && cargo test partial_control_frame_times_out)
+(cd agent-go && go test ./... -run 'TestEngineConflictsAreFailedAcks|TestStageRejectsWrongLengthsBeforeSending')
+```
+
+No Debian 13, `cargo test --all` em `engine-rust` passou nos 145 testes,
+incluindo `parent_death_signal_terminates_engine_child`. Em `agent-go`,
+`go test ./...` passou. O esquema atual preserva conflitos do motor no
+texto do erro com `ACK_OUTCOME_ERROR` e `ACK_ERROR_INTERNAL`.
+A compilação passou, mas `tests/lab/session-e2e.sh --engine-restart`
+parou antes da verificação de tráfego. Repita em um host isolado com
+binários locais do PostgreSQL e sudo para os namespaces de rede para
+verificar HTTP após a rotação.
+
+Após um conflito de porta no Docker, os 187 testes do backend passaram na nova execução completa.
+
+```sh
+dotnet test control-dotnet/VpnControl.Tests
+```
 
 ## Entrada de chaves e versões das ferramentas
 
@@ -358,7 +401,7 @@ pub fn activate(&self, lab_session_id: Option<u32>, key_epoch: u64) -> Result<u6
 - **Headroom / tailroom** — espaço reservado antes/depois do payload no
   buffer: 14B na frente pro cabeçalho, 16B atrás pra tag — sem
   realocar.
-- **`--control-sock`** — socket Unix de controle (modo 0600) por onde o
+- **`--control-sock`** — socket Unix de controle (0600 por padrão, 0660 com `--control-group`) por onde o
   agente envia StagePeer/Activate/Retire/RevokePeer; separado do socket
   de métricas para manter chaves fora da telemetria.
 - **Época (`key_epoch`)** — número de uma geração de chaves; cada rotação
@@ -509,6 +552,7 @@ repete o exercício com o transporte do kernel.
 A revisão de segurança gera uma chave nova para o ping, exige autorização
 explícita para chaves nos argumentos e alinha as ferramentas.
 
+- `r7` — Registra permissões, prazos e ACKs de falha na rotação.
 - `r6` — Registra a repetição no Debian 13 e o alcance do teste de supervisão do cliente.
 - `r1` — Época de 64 bits, descarte de chaves, teto de nonces e vetor RFC.
 - `r4` — Tabela multipar, endpoints por par, chaves exatas e cenários de ponta a ponta.

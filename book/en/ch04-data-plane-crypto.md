@@ -130,7 +130,7 @@ length on receive. An authenticated nonempty keepalive is not written to TUN.
 ## Rotating without a drop: the control boundary
 
 A fixed `--key` cannot rotate. The engine now exposes a second Unix
-socket — `--control-sock`, mode 0600 — that accepts key-lifecycle ops
+socket — `--control-sock`, 0600 by default, 0660 with `--control-group` — that accepts key-lifecycle ops
 from the node agent in the same u32-BE length-prefixed JSON envelope
 the metrics socket speaks, gated by `SO_PEERCRED` (root, the engine's
 own uid, or the `--control-uid` agent). Key material never crosses the
@@ -158,6 +158,46 @@ metrics reply report per-epoch `tx_pkts`/`rx_pkts` and
 `PeerKeyMaterial` in the proto gained explicit `sender_index` and
 `peer_index` fields: `lab_session_id` identifies the lab session across
 rekeys, while each new epoch gets fresh wire indexes.
+
+### Protect the socket before publishing it
+
+In `engine-rust/src/control.rs`, the process mask (`umask`) removes group and
+other permissions before bind. Keep the parent directory writable only by
+the service owner. With a shared group, `chgrp` changes the group before
+access opens. The kernel still checks peer credentials through `SO_PEERCRED`.
+
+`let frame = tokio::time::timeout(CONTROL_TIMEOUT, metrics::read_frame(&mut stream)).await??;`
+
+This line gives the entire read five seconds. The two question marks propagate
+timeout and I/O failures. Either drops the protected buffer in `metrics.rs`
+and releases the connection slot. A separate five seconds covers the reply.
+
+In `agent-go/engine_handler.go`, check both 32-byte keys and copy
+`Peer.VirtualIp` into `virtual_ip`. In `control.go`, each key becomes 64 hex
+digits in a frame cleared on return. Expect a failed ACK with the original
+code and unchanged revision for
+`staged_pending`, `unknown_epoch`, `active_epoch`, `index_in_use`.
+
+Verify the timeout and negative acknowledgements.
+
+```sh
+(cd engine-rust && cargo test partial_control_frame_times_out)
+(cd agent-go && go test ./... -run 'TestEngineConflictsAreFailedAcks|TestStageRejectsWrongLengthsBeforeSending')
+```
+
+On Debian 13, `cargo test --all` in `engine-rust` passed 145 tests, including
+`parent_death_signal_terminates_engine_child`. The Go suite passed with
+`go test ./...` in `agent-go`. The current schema carries engine conflicts in
+the error text with `ACK_OUTCOME_ERROR` and `ACK_ERROR_INTERNAL`.
+The build succeeded, but `tests/lab/session-e2e.sh --engine-restart` stopped
+before traffic checks. Repeat it on an isolated host with local PostgreSQL
+binaries and sudo for network namespaces to verify HTTP after rekeying.
+
+After a Docker port collision, the full rerun passed all 187 backend tests.
+
+```sh
+dotnet test control-dotnet/VpnControl.Tests
+```
 
 ## Key inputs and pinned tools
 
@@ -360,7 +400,7 @@ pub fn activate(&self, lab_session_id: Option<u32>, key_epoch: u64) -> Result<u6
 - **Headroom / tailroom** — space reserved before/after the payload in
   the buffer: 14B up front for the header, 16B at the back for the tag
   — no reallocating.
-- **`--control-sock`** — the Unix control socket (mode 0600) through
+- **`--control-sock`** — the Unix control socket (0600 by default, 0660 with `--control-group`) through
   which the agent sends StagePeer/Activate/Retire/RevokePeer; kept
   separate from the metrics socket so keys never cross telemetry.
 - **Epoch (`key_epoch`)** — the number of one key generation; each
@@ -526,6 +566,7 @@ repeats that exercise using the kernel transport.
 The security hardening revision moved the ping fixture to a freshly generated
 key file, added explicit opt-in for inline keys, and aligned the toolchains.
 
+- `r7` — Record socket permissions, deadlines and failed rotation ACKs.
 - `r6` — Record the Debian 13 repeat and the scope of the client supervision evidence.
 - `r1` — 64-bit epoch, zeroizing keys, concurrent nonce ceiling and RFC vector.
 - `r5` — Review hardening (PR #21): client lab keys now arrive through
