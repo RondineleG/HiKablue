@@ -49,6 +49,36 @@ does not enumerate every host OS library or prove exact
 runtime reachability. Retain the bundles with the archive and record
 the trusted revision and verification result in the maintenance record.
 
+## Rehearse an upgrade with two verified packages
+
+[Issue #42](https://github.com/RondineleG/HiKablue/issues/42) requires a
+rollback to a known package. The unsigned packaging smoke test changes a
+copy's version. It cannot establish which bytes a real rollback restores.
+Use two distinct approved versions and obtain each full source SHA from
+its own reviewed revision. Keep each five-file download in a separate,
+private directory. Use Bash on Linux with GNU tar, coreutils, diffutils
+and the GitHub CLI described above. Run as an ordinary user.
+
+```bash
+bash tests/release-security/verified-upgrade.sh \
+  "$BASELINE_DIR" "$BASELINE_VERSION" "$BASELINE_SHA" \
+  "$CANDIDATE_DIR" "$VERSION" "$SOURCE_SHA"
+```
+
+Both packages must pass the existing verifier before either is extracted.
+The test must reject a mismatched embedded version or source commit. It
+installs the baseline and candidate into a temporary root, checks the
+active files, systemd units and preserved configuration, then rolls back
+and checks the baseline again. Record both versions, SHAs, archive digests
+and the exit status. Stop on failure. Reacquire missing inputs from the
+approved run and confirm each expected revision independently.
+
+This rehearsal neither starts services nor signs a release. The
+[fixture test](../tests/release-security/verify-release.test.sh) uses
+temporary signatures and a local substitute for the GitHub CLI. The
+Debian 13 systemd exercise below still requires the approved packages
+and an isolated guest. See [Chapter 5](../book/en/ch05-deployment-recovery.md#signed-release-evidence).
+
 ## Rotate and revoke trust
 
 This model has no repository-held release private key. GitHub and Sigstore

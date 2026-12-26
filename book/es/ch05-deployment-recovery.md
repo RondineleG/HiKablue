@@ -770,6 +770,35 @@ El control de empaquetado comprueba que CycloneDX incluya los nombres y las
 versiones de todas las dependencias fijadas de Cargo, Go, ambos proyectos NuGet
 y la prueba del panel.
 
+### Ensayar la reversión con dos versiones (r11)
+
+¿Cómo sabes qué archivos recuperas al volver a la versión anterior?
+Usa dos paquetes y las revisiones de origen verificadas por separado.
+Lee el [script del ensayo](../../tests/release-security/verified-upgrade.sh).
+
+```bash
+verify_package "$1" "$2" "$3" "$stage/base"
+verify_package "$4" "$5" "$6" "$stage/new"
+```
+
+La primera línea pasa a `verify_package` el directorio, la versión y el
+SHA de la revisión inicial. Esta función de Bash verifica una copia
+privada en `stage`, un directorio temporal. La segunda línea repite el
+control para el candidato. Los números indican el orden de los argumentos.
+Si falla un control, el script se detiene antes de extraer los paquetes.
+También compara la versión de `VERSION` y la revisión de `BUILD_INFO`
+con los valores aprobados para cada paquete.
+
+En Linux con Bash y OpenSSL (una herramienta para firmar archivos de
+prueba), ejecuta `bash tests/release-security/verify-release.test.sh`.
+Busca el caso donde el paquete indica 1.2.5. ¿Por qué falla? Fíjate en
+`next`, la lista de argumentos del candidato. Pide 1.2.4. La prueba espera
+el rechazo antes de instalar. El caso válido recupera los archivos y
+las definiciones de servicios de 1.2.3 y conserva un cambio del operador.
+Ambos casos pasaron en Debian 13 con paquetes sintéticos. El ejercicio
+mantiene los servicios detenidos. Consulta el [manual](../../docs/release-security.md#rehearse-an-upgrade-with-two-verified-packages)
+para verificar las declaraciones de GitHub y probar los servicios por separado.
+
 ### Probar la promoción con replicación continua
 Lee la [función de promoción](../../tests/lab/application-failover.sh).
 
