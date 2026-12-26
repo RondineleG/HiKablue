@@ -750,6 +750,33 @@ stored proof. `trust` carries the expected repository, workflow and revision.
 The package gate checks that CycloneDX contains every locked dependency name
 and version from Cargo, Go, both NuGet projects and the dashboard test fixture.
 
+### Rehearse a rollback with two versions (r11)
+
+How can you tell which files a rollback restores? Start with two packages
+and their independently reviewed commits. Read the [rehearsal script](../../tests/release-security/verified-upgrade.sh).
+
+```bash
+verify_package "$1" "$2" "$3" "$stage/base"
+verify_package "$4" "$5" "$6" "$stage/new"
+```
+
+Line one passes the baseline directory, version and commit SHA to
+`verify_package`. This Bash function verifies a private copy in `stage`,
+a temporary directory. Line two repeats the check for the candidate.
+The numbers refer to command arguments in order. If either check fails,
+the script stops before extraction. It also compares the embedded
+`VERSION` and the source commit in `BUILD_INFO` with the approved pair.
+
+On Linux with Bash and OpenSSL (a tool for signing test files), run
+`bash tests/release-security/verify-release.test.sh`. Find the case
+where the package says 1.2.5. Why does it fail? Look at the version in
+`next`, the list of candidate arguments. It requests 1.2.4. The test
+expects rejection before installation. Its successful case restores
+the files and service definitions of 1.2.3 and preserves an operator edit.
+Both cases passed on Debian 13 with synthetic packages. This exercise
+leaves services stopped. Follow the [runbook](../../docs/release-security.md#rehearse-an-upgrade-with-two-verified-packages)
+for the actual GitHub attestations and the separate service test.
+
 ### Test a streaming handoff
 Read the [promotion helper](../../tests/lab/application-failover.sh).
 
